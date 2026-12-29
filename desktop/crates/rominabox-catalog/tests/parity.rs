@@ -405,3 +405,22 @@ fn the_checked_in_registries_are_what_the_catalog_generates() {
         );
     }
 }
+
+#[test]
+fn the_dualshock_2_has_its_own_illustration_and_the_same_button_positions() {
+    let catalog = catalog();
+    let original = catalog.profile("ps1").unwrap();
+    let pads = catalog.controller_variants("ps2");
+    assert_eq!(pads.len(), 1);
+    let pad = pads[0];
+    assert_eq!(pad.name, "DualShock 2");
+    assert_eq!(
+        pad.presentation,
+        Presentation::Illustrated {
+            image: "controller-ps2.png".into()
+        }
+    );
+    assert_eq!(pad.controls, original.controls);
+    assert_eq!(pad.groups, original.groups);
+    assert_eq!(pad.core_device, None);
+}
