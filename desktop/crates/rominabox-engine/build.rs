@@ -31,8 +31,15 @@ fn patch_formats() {
     for source in sources.iter().chain(&["tasks/patch_stream.h"]) {
         println!("cargo:rerun-if-changed={}", retroarch.join(source).display());
     }
-    cc::Build::new()
-        .files(sources.iter().map(|source| retroarch.join(source)))
+    let mut patches = cc::Build::new();
+    // clang-cl takes the MSVC branch of libretro-common's CRC code, but
+    // requires an explicit switch for its CPU-guarded PCLMUL intrinsics.
+    if std::env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-msvc")
+        && patches.get_compiler().is_like_clang_cl()
+    {
+        patches.flag("-clang:-mpclmul");
+    }
+    patches.files(sources.iter().map(|source| retroarch.join(source)))
         .include(retroarch.join("libretro-common/include"))
         .define("HAVE_XDELTA", None)
         .warnings(false)

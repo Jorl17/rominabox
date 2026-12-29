@@ -114,6 +114,15 @@ def is_macos(target: str) -> bool:
     return target.startswith("macos-")
 
 
+MINGW = "x86_64-w64-mingw32"
+MINGW_TOOLS = {"cc": "gcc", "c++": "g++", "windres": "windres", "strip": "strip", "nm": "nm", "objdump": "objdump"}
+
+
+def cross_windows(target: str) -> bool:
+    """The Mac-hosted Windows build uses MinGW tools alongside the host tools."""
+    return sys.platform == "darwin" and target == "windows-x86_64"
+
+
 def binary_name(target: str) -> str:
     """The name of the player in the RetroArch makefile on this target."""
     if is_windows(target):
@@ -134,7 +143,10 @@ def symbol_prefix(target: str) -> str:
 
 def configure_flags(target: str) -> list[str]:
     configure = recipe()["configure"]
-    return [*configure["common"], *configure[platform_of(require_target(target))]]
+    flags = [*configure["common"], *configure[platform_of(require_target(target))]]
+    if cross_windows(target):
+        flags.append(f"--host={MINGW}")
+    return flags
 
 
 def configure_environment(target: str) -> dict[str, str]:
@@ -190,6 +202,10 @@ def compiler_flags(target: str) -> list[str]:
 
 def cmake_flags(target: str) -> list[str]:
     """What we add to a cmake configuration to build for `target`'s processor and system version."""
+    if cross_windows(target):
+        return ["-DCMAKE_SYSTEM_NAME=Windows", "-DCMAKE_SYSTEM_PROCESSOR=x86_64",
+                f"-DCMAKE_C_COMPILER={MINGW}-gcc", f"-DCMAKE_CXX_COMPILER={MINGW}-g++",
+                f"-DCMAKE_RC_COMPILER={MINGW}-windres"]
     if is_macos(target):
         return [f"-DCMAKE_OSX_ARCHITECTURES={architecture_of(target).value}",
                 f"-DCMAKE_OSX_DEPLOYMENT_TARGET={deployment_target(target)}"]
@@ -201,7 +217,10 @@ def cmake_flags(target: str) -> list[str]:
 def build_environment(target: str) -> dict[str, str]:
     """The environment in which we run configure, make, cmake and the compilers."""
     environment = dict(os.environ)
-    if is_windows(target):
+    if cross_windows(target):
+        environment.update(CC=f"{MINGW}-gcc", CXX=f"{MINGW}-g++", WINDRES=f"{MINGW}-windres",
+                           PKG_CONF_PATH="none", PKG_CONFIG_PATH="")
+    elif is_windows(target):
         root = toolchain.msys2_root()
         environment["MSYSTEM"] = "UCRT64"
         environment["PATH"] = os.pathsep.join(
@@ -221,6 +240,8 @@ def make_path(path: Path, target: str) -> str:
     In MSYS2 make, a colon in a target name is the rule separator, so we
     write a drive letter in the MSYS form, with C:/tools as /c/tools.
     """
+    if cross_windows(target):
+        return path.as_posix()
     if is_windows(target):
         drive, rest = path.as_posix().split(":", 1)
         return f"/{drive.lower()}{rest}"
@@ -235,6 +256,8 @@ def resolve(program: str, environment: dict[str, str]) -> str:
     On Windows a program is looked up on the caller's PATH, not the child's,
     so with an unresolved name we would run another installation's cmake.
     """
+    if sys.platform == "darwin" and environment.get("CC") == f"{MINGW}-gcc" and program in MINGW_TOOLS:
+        program = f"{MINGW}-{MINGW_TOOLS[program]}"
     found = shutil.which(program, path=environment.get("PATH"))
     if found is None:
         raise SystemExit(f"{program} is not on the build's PATH")
@@ -444,14 +467,18 @@ def build_sdl2(destination: Path, target: str, jobs: int) -> None:
     # We build it again when the recipe's SDL2 changes, and then we compile
     # only what that change affects with cmake and ninja.
     stamp = prefix / "recipe.json"
-    wanted = json.dumps({**sdl2, "target": cmake_flags(target)}, sort_keys=True)
+    flags = cmake_flags(target)
+    if cross_windows(target):
+        # SDL otherwise picks up any host ccache it finds on PATH.
+        flags.append("-DSDL_CCACHE=OFF")
+    wanted = json.dumps({**sdl2, "target": flags}, sort_keys=True)
     if stamp.is_file() and stamp.read_text(encoding="utf-8") == wanted:
         return
     source = sdl2_source(destination)
     environment = build_environment(target)
     build = destination / sdl2["build"]
     run(["cmake", "-S", str(source), "-B", str(build), "-G", "Ninja",
-         f"-DCMAKE_INSTALL_PREFIX={prefix}", *sdl2["cmake"], *cmake_flags(target)], destination, environment)
+         f"-DCMAKE_INSTALL_PREFIX={prefix}", *sdl2["cmake"], *flags], destination, environment)
     run(["cmake", "--build", str(build), "--parallel", str(jobs)], destination, environment)
     run(["cmake", "--install", str(build)], destination, environment)
     stamp.write_text(wanted, encoding="utf-8")
@@ -795,13 +822,13 @@ def rmlui_linking(makefile: Path, source: Path) -> tuple[str, list[Path], list[s
 PREVIEW = ROOT / "desktop/src-tauri/preview"
 
 
-def preview_resource(target: str) -> Path:
+def preview_resource(target: str, resources: Path = ROOT / "desktop/src-tauri/resources") -> Path:
     """Where the menu preview renderer for `target` is in the builder's
     resources, under the name of the program in the recipe."""
     declared = recipe()["preview"].get(require_target(target))
     if declared is None:
         raise SystemExit(f"no menu preview is built for {target}")
-    return ROOT / "desktop/src-tauri/resources/preview" / declared["output"]
+    return resources / "preview" / declared["output"]
 
 
 def build_preview(destination: Path, target: str, environment: dict[str, str], rmlui_build: Path) -> Path | None:

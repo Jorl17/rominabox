@@ -232,6 +232,13 @@ SCOPES = [
         [PYTHON, str(ROOT / "scripts/test_staging.py")],
     ),
     Scope(
+        "windowscross",
+        "the Mac cross-build's Windows kit, a packed NES export with the cached Windows core, and the installer contents when built",
+        "Windows execution, installation, or gameplay. Skips unavailable cross-build artifacts",
+        [PYTHON, str(ROOT / "scripts/test_windows_cross.py")],
+        slow=True,
+    ),
+    Scope(
         "glslcore",
         "that a core OpenGL context is given a GLSL version it accepts, and that a missing shader path is not passed to path_basename",
         "that a real context compiles the stock shader; it compiles the decision from the fork and hands it versions",

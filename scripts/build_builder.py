@@ -54,6 +54,7 @@ KIT = RESOURCES / "runtime"
 # productName in desktop/src-tauri/tauri.conf.json, and the crate's program.
 PRODUCT = "ROM-in-a-Box"
 PROGRAM = "rominabox-desktop"
+WINDOWS_TRIPLE = "x86_64-pc-windows-msvc"
 # The Rust target of each Mac processor, and the processors of each choice of
 # --mac. Tauri builds a universal app itself from both targets.
 RUST_TARGETS = {Architecture.ARM64: "aarch64-apple-darwin", Architecture.X86_64: "x86_64-apple-darwin"}
@@ -174,12 +175,47 @@ def windows_finish(built: Path, processors: list[Architecture] | None = None) ->
     installers = sorted((built / "release/bundle/nsis").glob("*-setup.exe"), key=lambda path: path.stat().st_mtime)
     if not installers:
         raise SystemExit(f"missing builder installer in {built / 'release/bundle/nsis'}")
-    environment = native_build.build_environment(host_target())
-    for binary in (program, RESOURCES / "bin" / CLI_NAME):
-        foreign = native_build.foreign_imports(binary, host_target(), environment)
+    target = "windows-x86_64"
+    environment = native_build.build_environment(target)
+    for binary in (program, program.with_name("rominabox-cli.exe")):
+        foreign = native_build.foreign_imports(binary, target, environment)
         if foreign:
             raise SystemExit(f"{binary.name} needs DLLs Windows does not have: {', '.join(foreign)}")
     return installers[-1]
+
+
+def windows_resources(resources: Path, cli: Path) -> dict:
+    """Bundle the CLI at the install root for the NSIS hook to move into bin.
+
+    The CLI belongs to the engine crate, so Tauri cannot discover it among
+    the GUI crate's binaries. On a cross-build also redirect generated
+    resources, removing the original keys with JSON Merge Patch.
+    """
+    declared = json.loads((TAURI / "tauri.conf.json").read_text(encoding="utf-8"))
+    override = {Path(os.path.relpath(cli, TAURI)).as_posix(): cli.name}
+    for source, destination in declared["bundle"]["resources"].items():
+        if resources == RESOURCES or not source.startswith("resources/"):
+            continue
+        override[source] = None
+        if source != "resources/bin/":
+            folder = resources / Path(source).relative_to("resources")
+            override[os.path.relpath(folder, TAURI) + "/"] = destination
+    return {"bundle": {"resources": override}}
+
+
+def cross_builder(resources: Path, environment: dict[str, str]) -> Path:
+    """Build the Windows CLI and Tauri installer on a Mac with cargo-xwin."""
+    arguments = ["--target", WINDOWS_TRIPLE]
+    command = cli_build()
+    subprocess.run(["cargo-xwin", *command[1:], "--locked", *arguments],
+                   cwd=TAURI, env=environment, check=True)
+    target = cargo_output() / WINDOWS_TRIPLE
+    config = windows_resources(resources, target / "release/rominabox-cli.exe")
+    subprocess.run(["npm", "run", "tauri", "build", "--", "--runner", "cargo-xwin", *arguments,
+                    *PLATFORMS["windows"]["bundle"], "--config", json.dumps(config),
+                    "--", "--locked"],
+                   cwd=TAURI.parent, env=environment, check=True)
+    return windows_finish(target)
 
 
 # How we bundle and finish the builder on each platform: a signed .app on
@@ -268,6 +304,9 @@ def main() -> int:
     if not npm:
         raise SystemExit("npm is not installed")
     target_arguments = ["--target", tauri_target(processors)] if processors else []
+    if native_build.is_windows(target) and not compile_only:
+        config = windows_resources(RESOURCES, RESOURCES / "bin" / CLI_NAME)
+        target_arguments += ["--config", json.dumps(config)]
     bundle = ["--no-bundle"] if compile_only else platform["bundle"]
     subprocess.run([npm, "run", "tauri", "build", "--", *bundle, *target_arguments],
                    cwd=ROOT / "desktop", check=True)

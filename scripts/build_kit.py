@@ -1,7 +1,10 @@
 """Make a target's runtime kit, from which builders package games, from a player
 build, and install the builder's menu preview renderer that we build beside it.
 
-    uv run python scripts/build_kit.py BUILD [KIT]    # default KIT: desktop/src-tauri/resources/runtime
+    uv run python scripts/build_kit.py BUILD [KIT]
+
+Defaults to desktop/src-tauri/resources/runtime for a native build and
+BUILD/builder-resources/runtime when building for Windows on a Mac.
 
 BUILD is a directory we made with scripts/build_player.py for a player we
 ship, not a test build. Its build-info.json contains the target, which for
@@ -38,8 +41,6 @@ import prepare_runtime  # noqa: E402
 import toolchain  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-# The pictures of the builder's Menu step, in the builder's resources.
-PICTURES = ROOT / "desktop/src-tauri/resources/menu-previews"
 # A picture takes under a second with a graphics card and with Mesa's
 # software OpenGL, so a render that takes this long has stopped.
 PICTURE_SECONDS = 120
@@ -67,13 +68,30 @@ def main() -> int:
     if len(sys.argv) not in (2, 3):
         raise SystemExit("usage: build_kit.py BUILD [KIT]")
     build = Path(sys.argv[1]).resolve()
-    kit = Path(sys.argv[2]).resolve() if len(sys.argv) == 3 else kit_assets.KIT
+    requested = Path(sys.argv[2]).resolve() if len(sys.argv) == 3 else None
+    stage(build, requested)
+    return 0
+
+
+def resources_for(build: Path, target: str) -> Path:
+    """Keep foreign binaries and generated pictures out of the host builder."""
+    if native_build.cross_windows(target):
+        return build / "builder-resources"
+    return kit_assets.KIT.parent
+
+
+def stage(build: Path, requested: Path | None = None) -> Path:
+    """Freeze a player build and prepare the matching builder resources."""
     info = json.loads((build / "build-info.json").read_text(encoding="utf-8"))
     if info.get("testOnly"):
         raise SystemExit("A test-only build must never be frozen into the distributable kit")
     if info.get("capabilities", {}).get("achievements") is not True:
         raise SystemExit("The build has no verified achievements capability")
     target = native_build.require_build_target(info["target"])
+    resources = resources_for(build, target)
+    kit = requested or resources / "runtime"
+    if native_build.cross_windows(target) and kit.resolve() == kit_assets.KIT.resolve():
+        raise SystemExit("Choose a separate folder for the Windows kit to preserve the Mac builder.")
     declared = native_build.recipe()["kit"].get(target)
     if declared is None:
         raise SystemExit(f"the player recipe declares no kit for {target}")
@@ -115,11 +133,12 @@ def main() -> int:
 
     if "libraryInventory" in declared:
         empty_library_inventory(kit, declared["libraryInventory"])
+    toolchain_source = "scripts/native_build.py" if native_build.cross_windows(target) else "scripts/toolchain.py"
     (kit / "licenses" / "NATIVE-DEPENDENCIES.txt").write_text(
         f"Native dependency provenance for the {target} runtime kit.\n\n"
         "The player is built by scripts/build_player.py from the pinned ROM-in-a-Box\n"
         f"RetroArch fork at {info['retroarchCommit']}, with RmlUi at {info['rmluiCommit']}\n"
-        "and the toolchain scripts/toolchain.py declares for its target. It is made\n"
+        f"and the toolchain {toolchain_source} declares for its target. It is made\n"
         "from these, each with its licence in native/:\n\n"
         + "".join(f"- {component.title} {component.version} (native/{component.name}.txt)\n"
                   for component in native),
@@ -168,12 +187,14 @@ def main() -> int:
     prepare_runtime.stage_joypad_autoconfig(kit, native_build.joypad_profile_drivers(platform))
     print(f"Made the {target} runtime kit in {kit} from {build}")
 
-    renderer = install_preview(build, target)
+    renderer = install_preview(build, target, resources)
     if renderer:
-        render_menu_previews(kit, renderer, target)
+        if native_build.cross_windows(target):
+            renderer = host_renderer(build, info["retroarchCommit"])
+        render_menu_previews(kit, renderer, resources / "menu-previews")
     if missing:
         print(licences.warning(missing), file=sys.stderr)
-    return 0
+    return kit
 
 
 def empty_library_inventory(kit: Path, declared: dict) -> None:
@@ -189,7 +210,24 @@ def empty_library_inventory(kit: Path, declared: dict) -> None:
                                         encoding="utf-8", newline="\n")
 
 
-def install_preview(build: Path, target: str) -> Path | None:
+def host_renderer(build: Path, commit: str) -> Path:
+    """Render the static pictures on this Mac, compiling only the preview
+    tool from the same fork as the Windows renderer shipped in the installer."""
+    from core_source import host_target
+
+    host = host_target()
+    folder = build / f"preview-{host}"
+    folder.mkdir(exist_ok=True)
+    native_build.checkout_fork(commit, folder, host)
+    rmlui = native_build.build_rmlui(folder, host, os.cpu_count() or 1)
+    environment = {**native_build.build_environment(host), **native_build.freetype_environment(folder)}
+    renderer = native_build.build_preview(folder, host, environment, rmlui)
+    if renderer is None:
+        raise SystemExit(f"No preview renderer for {host}")
+    return renderer
+
+
+def install_preview(build: Path, target: str, resources: Path) -> Path | None:
     """The builder's menu preview renderer, which we build beside the player
     for each slice that has one in the recipe, in the folder we load it from
     in the builder and the picture tests. For a universal target we join the
@@ -204,7 +242,7 @@ def install_preview(build: Path, target: str) -> Path | None:
     for path in built:
         if not path.is_file():
             raise SystemExit(f"{path.parent.parent} has no menu preview renderer at {path}")
-    installed = native_build.preview_resource(parts[0])
+    installed = native_build.preview_resource(parts[0], resources)
     installed.parent.mkdir(parents=True, exist_ok=True)
     if len(built) == 1:
         shutil.copy2(built[0], installed)
@@ -221,7 +259,7 @@ def install_preview(build: Path, target: str) -> Path | None:
     return installed
 
 
-def render_menu_previews(kit: Path, renderer: Path, target: str) -> None:
+def render_menu_previews(kit: Path, renderer: Path, pictures: Path) -> None:
     """The pictures of the builder's Menu step, of every design in every
     palette, from `kit` with `renderer`, in the builder's resources. Each file
     name is a digest of what the picture is drawn from (menu::render_preview).
@@ -234,13 +272,13 @@ def render_menu_previews(kit: Path, renderer: Path, target: str) -> None:
     beside those libraries, because Windows loads opengl32.dll from the
     program's own folder first, and the libraries stay out of the builder."""
     declared = json.loads((ROOT / "desktop/designs.json").read_text(encoding="utf-8"))
-    PICTURES.mkdir(parents=True, exist_ok=True)
+    pictures.mkdir(parents=True, exist_ok=True)
     names = set()
     print("Building rominabox-cli to render the Menu step pictures", flush=True)
     cli = built.cli()
     with tempfile.TemporaryDirectory() as scratch:
         libraries = os.environ.get(OPENGL_LIBRARIES)
-        if libraries and native_build.is_windows(target):
+        if libraries and sys.platform == "win32":
             drawing = Path(scratch) / "renderer"
             drawing.mkdir()
             for library in Path(libraries).glob("*.dll"):
@@ -263,12 +301,12 @@ def render_menu_previews(kit: Path, renderer: Path, target: str) -> None:
                 result = next((event["result"] for event in events if event.get("type") == "result"), None)
                 if run.returncode != 0 or result is None:
                     raise SystemExit(f"could not render {design['id']} in {palette['id']}: {run.stdout}{run.stderr}")
-                shutil.copy2(result["imagePath"], PICTURES / result["name"])
+                shutil.copy2(result["imagePath"], pictures / result["name"])
                 names.add(result["name"])
-    for stale in PICTURES.glob("*.png"):
+    for stale in pictures.glob("*.png"):
         if stale.name not in names:
             stale.unlink()
-    print(f"Rendered {len(names)} menu pictures into {PICTURES}")
+    print(f"Rendered {len(names)} menu pictures into {pictures}")
 
 
 if __name__ == "__main__":

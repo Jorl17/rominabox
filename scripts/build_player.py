@@ -45,6 +45,12 @@ def main() -> int:
     if not destination.is_absolute():
         raise SystemExit("DESTINATION must be an absolute path")
 
+    build(destination, target)
+    return 0
+
+
+def build(destination: Path, target: str) -> None:
+    """Build the selected target from the clean, committed fork."""
     commit = native_build.fork_commit()
     switches = {"achievements_test": os.environ.get("ROMINABOX_ACHIEVEMENTS_TEST_BUILD", "0"),
                 "menu_script": os.environ.get("ROMINABOX_MENU_SCRIPT_BUILD", "0")}
@@ -60,7 +66,6 @@ def main() -> int:
             join(destination, target, parts)
             write_info(destination, target, commit, switches, parts)
     print(f"Built {destination / 'retroarch' / native_build.binary_name(target)} for {target} from {commit}")
-    return 0
 
 
 def claim(destination: Path, target: str) -> None:

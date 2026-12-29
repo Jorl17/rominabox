@@ -58,6 +58,30 @@ uv run python scripts/build_builder.py
 
 The result is a signed `.app` on macOS and an installer on Windows.
 
+### Build Windows x64 on a Mac
+
+Start with the Mac prerequisites above. From the repository root, set up the cross-compilers once and install the frontend dependencies.
+
+```sh
+brew install cmake ninja pkgconf mingw-w64 llvm@21 lld@21 makensis
+rustup target add x86_64-pc-windows-msvc
+npm --prefix desktop ci
+```
+
+The builder uses [cargo-xwin](https://github.com/rust-cross/cargo-xwin) to download and cache Microsoft's SDK and C runtime. Using it implies acceptance of the [Microsoft licence](https://go.microsoft.com/fwlink/?LinkId=2086102). To build just the player, launcher and runtime kit with MinGW, append `--runtime-only` to the command below. That path skips the Microsoft tools and the installer.
+
+```sh
+uv run --locked --group windows-cross python scripts/build_windows.py
+```
+
+Run the same command again for incremental builds. The Windows kit is in `work/windows-cross/player/builder-resources/runtime`. Pass that directory as `runtimeKit` with `"target": "windows"` to the Mac CLI to export a Windows game. The Mac renders the menu pictures locally and keeps its own builder resources separate.
+
+The Windows builder and CLI are in `desktop/target/x86_64-pc-windows-msvc/release/`, with the installer under `bundle/nsis/`. If you set `CARGO_TARGET_DIR`, it replaces `desktop/target`. The builds run entirely on the Mac. Use Windows to test installation and gameplay.
+
+To check the kit and inspect the installer on the Mac, install `sevenzip` with Homebrew and run `uv run python scripts/test.py windowscross`. The scope also exports a generated NES cartridge if the Windows Nestopia core is in the developer cache. To populate that cache, run `uv run python scripts/prepare_runtime.py --seed-core-cache --target windows-x86_64`.
+
+For a clean rebuild, move `work/windows-cross/player` aside and run `cargo clean --manifest-path desktop/Cargo.toml --target x86_64-pc-windows-msvc --release` before rebuilding.
+
 ## Tests
 
 ```sh
