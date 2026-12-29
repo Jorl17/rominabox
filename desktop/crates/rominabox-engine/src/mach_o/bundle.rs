@@ -11,8 +11,10 @@
 use super::entitlements::Entitlements;
 use super::signature::{code_directory_hashes, identifier_for, sign, Seal};
 use super::{plist_text, Cpu};
+use sha1::{Digest as _, Sha1};
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 /// What we sign an app as.
@@ -30,7 +32,7 @@ pub struct AppSeal<'a> {
 }
 
 /// Sign the nested code, then seal the app's resources, then sign the main
-/// program. We check `cancelled` between files.
+/// program. We check `cancelled` between files and while hashing resources.
 pub fn sign_app(seal: &AppSeal<'_>, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
     for path in seal.nested {
         if cancelled() {
@@ -39,7 +41,7 @@ pub fn sign_app(seal: &AppSeal<'_>, cancelled: &dyn Fn() -> bool) -> Result<(), 
         sign_code(path)?;
     }
     let contents = seal.app.join("Contents");
-    let resources = code_resources(&contents, seal.executable)?;
+    let resources = code_resources(&contents, seal.executable, cancelled)?;
     let signature = contents.join("_CodeSignature");
     fs::create_dir_all(&signature).map_err(|error| format!("{}: {error}", signature.display()))?;
     write(&signature.join("CodeResources"), resources.as_bytes())?;
@@ -65,9 +67,18 @@ pub fn sign_app(seal: &AppSeal<'_>, cancelled: &dyn Fn() -> bool) -> Result<(), 
 /// before its main program, named after its file.
 pub fn sign_code(path: &Path) -> Result<(), String> {
     let bytes = read(path)?;
-    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("code");
-    let signed = sign(&bytes, &Seal { identifier: &identifier_for(name, &bytes), ..Seal::default() })
-        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("code");
+    let signed = sign(
+        &bytes,
+        &Seal {
+            identifier: &identifier_for(name, &bytes),
+            ..Seal::default()
+        },
+    )
+    .map_err(|error| format!("{}: {error}", path.display()))?;
     write(path, &signed)
 }
 
@@ -151,9 +162,13 @@ fn files_in(
     contents: &Path,
     folder: &Path,
     found: &mut Vec<(String, PathBuf)>,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     let entries = fs::read_dir(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
     for entry in entries {
+        if cancelled() {
+            return Err("cancelled".into());
+        }
         let entry = entry.map_err(|error| format!("{}: {error}", folder.display()))?;
         let path = entry.path();
         let kind = entry
@@ -171,7 +186,7 @@ fn files_in(
             ));
         } else if kind.is_dir() {
             if relative != "_CodeSignature" {
-                files_in(contents, &path, found)?;
+                files_in(contents, &path, found, cancelled)?;
             }
         } else {
             found.push((relative, path));
@@ -180,15 +195,56 @@ fn files_in(
     Ok(())
 }
 
+/// Disc images and texture packs can be several gigabytes each. Compute
+/// both seals in one pass with the same buffer for all the resources.
+fn resource_hashes(
+    path: &Path,
+    buffer: &mut [u8],
+    in_version_1: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(Option<String>, String), String> {
+    let report = |error: io::Error| format!("{}: {error}", path.display());
+    let mut file = fs::File::open(path).map_err(report)?;
+    let mut legacy = in_version_1.then(Sha1::new);
+    let mut current = Sha256::new();
+    loop {
+        if cancelled() {
+            return Err("cancelled".into());
+        }
+        let count = match file.read(buffer) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(report(error)),
+        };
+        if let Some(hash) = &mut legacy {
+            hash.update(&buffer[..count]);
+        }
+        current.update(&buffer[..count]);
+    }
+    Ok((
+        legacy.map(|hash| base64(&hash.finalize())),
+        base64(&current.finalize()),
+    ))
+}
+
 /// The CodeResources of the app whose `Contents` folder is `contents` and
 /// whose main program is `executable`, which we seal in the signature itself.
-fn code_resources(contents: &Path, executable: &Path) -> Result<String, String> {
+fn code_resources(
+    contents: &Path,
+    executable: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<String, String> {
     let mut found = Vec::new();
-    files_in(contents, contents, &mut found)?;
+    files_in(contents, contents, &mut found, cancelled)?;
     found.sort_by(|(left, _), (right, _)| left.cmp(right));
     let mut version_1 = String::new();
     let mut version_2 = String::new();
+    let mut buffer = vec![0; 128 * 1024];
     for (relative, path) in &found {
+        if cancelled() {
+            return Err("cancelled".into());
+        }
         if path == executable {
             continue;
         }
@@ -199,14 +255,13 @@ fn code_resources(contents: &Path, executable: &Path) -> Result<String, String> 
                 optional,
                 in_version_1,
             } => {
-                let bytes = read(path)?;
+                let (sha1, sha256) = resource_hashes(path, &mut buffer, in_version_1, cancelled)?;
                 let optional_entry = if optional {
                     "\t\t\t<key>optional</key>\n\t\t\t<true/>\n"
                 } else {
                     ""
                 };
-                if in_version_1 {
-                    let sha1 = base64(&<sha1::Sha1 as sha1::Digest>::digest(&bytes));
+                if let Some(sha1) = sha1 {
                     version_1 += &key;
                     version_1 += &if optional {
                         format!("\t\t<dict>\n\t\t\t<key>hash</key>\n\t\t\t<data>\n\t\t\t{sha1}\n\t\t\t</data>\n{optional_entry}\t\t</dict>\n")
@@ -216,8 +271,7 @@ fn code_resources(contents: &Path, executable: &Path) -> Result<String, String> 
                 }
                 version_2 += &key;
                 version_2 += &format!(
-                    "\t\t<dict>\n\t\t\t<key>hash2</key>\n\t\t\t<data>\n\t\t\t{}\n\t\t\t</data>\n{optional_entry}\t\t</dict>\n",
-                    base64(&Sha256::digest(&bytes))
+                    "\t\t<dict>\n\t\t\t<key>hash2</key>\n\t\t\t<data>\n\t\t\t{sha256}\n\t\t\t</data>\n{optional_entry}\t\t</dict>\n"
                 );
             }
             Sealed::Nested => {
