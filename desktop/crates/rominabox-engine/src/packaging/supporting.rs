@@ -57,12 +57,19 @@ fn valid_name(name: &str) -> bool {
         && !name.eq_ignore_ascii_case(MARKER)
 }
 
-fn inventory(root: &Path, cancelled: &AtomicBool) -> Result<(u64, String), ExportError> {
+fn inventory(
+    root: &Path,
+    existing: bool,
+    cancelled: &AtomicBool,
+) -> Result<(u64, String), ExportError> {
     let mut list = String::new();
     let mut total = 0;
     let mut buffer = vec![0; 1024 * 1024];
     for (name, path) in windows_pack::files(root, root).map_err(problem(root))? {
         check_cancelled(cancelled)?;
+        if existing && name == MARKER {
+            continue;
+        }
         if !name.split('/').all(valid_name) {
             return Err(ExportError::new(
                 ErrorStage::Validate,
@@ -112,7 +119,7 @@ pub(super) fn detach(
         ));
     }
     let folder = program.with_file_name(&name);
-    let (size, records) = inventory(content, cancelled)?;
+    let (size, records) = inventory(content, false, cancelled)?;
     let id = format!("{:x}", Sha256::digest(records.as_bytes()));
     let policy = match installation {
         Installation::Prompt => "prompt",
@@ -245,6 +252,12 @@ pub(super) fn publish(
             && regular(&target, true)
             && regular(&target.join(MARKER), false)
             && fs::read_to_string(target.join(MARKER)).as_deref().ok() == Some(&marker);
+        let identical = identical && {
+            let (_, records) = inventory(&target, true, cancelled)?;
+            marker
+                .rsplit_once('\t')
+                .is_some_and(|(_, id)| format!("{:x}", Sha256::digest(records.as_bytes())) == id)
+        };
         if !identical {
             return Err(ExportError::new(
                 ErrorStage::Exists,

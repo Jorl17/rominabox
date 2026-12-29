@@ -139,6 +139,16 @@ pub(super) fn files(folder: &Path, launcher: &Path) -> io::Result<Vec<(String, P
             let entry = entry?;
             let path = entry.path();
             let kind = entry.file_type()?;
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if fs::symlink_metadata(&path)?.file_attributes() & 0x400 != 0 {
+                    return Err(io::Error::other("A game folder contains a link."));
+                }
+            }
+            if kind.is_symlink() || !(kind.is_dir() || kind.is_file()) {
+                return Err(io::Error::other("A game folder contains a link or special file."));
+            }
             if kind.is_dir() {
                 waiting.push(path);
             } else if kind.is_file() && path != launcher {
