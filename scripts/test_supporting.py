@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 
 import native_build as nb
+import test_launcher_cards as cards
 from directory_links import link_directory
 from scratch import scratch
 
@@ -316,6 +317,11 @@ def main() -> None:
         print(f"Skipped Windows lifecycle build on {sys.platform}.")
         return
     with nb.tree_build("test-supporting") as folder:
+        renderer = cards.build(folder)
+        if sys.platform == "win32":
+            with scratch("cards-") as pictures:
+                subprocess.run([renderer, *(Path(pictures) / f"{name}.png" for name in cards.NAMES)], check=True)
+                cards.verify(Path(pictures))
         SupportingFolders.binary = build(folder)
         if sys.platform == "win32":
             unittest.main(verbosity=2)

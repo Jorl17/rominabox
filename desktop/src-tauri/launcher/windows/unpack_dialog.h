@@ -20,6 +20,8 @@ typedef struct {
     size_t font_size;
 } UnpackLook;
 
+const UnpackLook *unpack_artwork(void);
+
 /* Show the dialog, centred on the screen under the pointer. NULL when we
  * cannot show it, and then we unpack without it. */
 UnpackDialog *unpack_dialog_open(const UnpackLook *look);

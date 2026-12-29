@@ -7,8 +7,9 @@ typedef struct {
 } CardLayout;
 
 static inline CardLayout card_layout(int text_height) {
-    (void)text_height;
-    return (CardLayout){12, 96, 126};
+    int text = 86;
+    int actions = text + text_height + 18;
+    return (CardLayout){text, actions, actions + 46 + 26};
 }
 
 #endif

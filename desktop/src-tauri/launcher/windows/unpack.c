@@ -544,6 +544,13 @@ static void forget_versions(const wchar_t *target, int keep) {
     FindClose(search);
 }
 
+/* The pack index remains in memory for the launch. We also need the
+ * embedded logo and typeface on launches with a cached runtime. */
+static UnpackLook artwork;
+const UnpackLook *unpack_artwork(void) {
+    return &artwork;
+}
+
 int unpack_game(const wchar_t *self, const char *local_app_data, int shown, char *folder, size_t folder_cap,
                 wchar_t *program, size_t program_cap) {
     HANDLE file = CreateFileW(self, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
@@ -566,11 +573,12 @@ int unpack_game(const wchar_t *self, const char *local_app_data, int shown, char
     }
     target = unpack_join(root, pack.runtime);
 
+    artwork = (UnpackLook){NULL, pack.logo, pack.logo_size, pack.font, pack.font_size};
     if (!unpacked(target, &pack)) {
         wchar_t aside[32768];
         wchar_t fresh[32768];
         wchar_t title[260];
-        UnpackLook look = {0};
+        UnpackLook look = artwork;
         Progress progress = {0};
         ZSTD_DCtx *context = ZSTD_createDCtx();
         size_t length;
@@ -594,10 +602,6 @@ int unpack_game(const wchar_t *self, const char *local_app_data, int shown, char
         if (length > 4 && _wcsicmp(title + length - 4, L".exe") == 0)
             title[length - 4] = L'\0';
         look.title = title;
-        look.logo_png = pack.logo;
-        look.logo_size = pack.logo_size;
-        look.font_ttf = pack.font;
-        look.font_size = pack.font_size;
         progress.total = pack.head_size;
         for (uint32_t index = 0; index < pack.count; index++)
             progress.total += pack.entries[index].size;

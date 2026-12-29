@@ -567,6 +567,15 @@ def launcher_sources(platform: str) -> list[Path]:
     return [*platform_sources(LAUNCHER, platform), GAMEDATA / "game_data.c"]
 
 
+def launcher_theme() -> list[str]:
+    """Compile the launch cards with the default builder palette, independent of the game menu."""
+    default = json.loads((ROOT / "desktop/defaults.json").read_text(encoding="utf-8"))["palette"]
+    palettes = json.loads((ROOT / "desktop/designs.json").read_text(encoding="utf-8"))["palettes"]
+    brand = next(palette for palette in palettes if palette["id"] == default)
+    return [f"-DRIB_BRAND_{role.upper()}=0xff{int(brand[role].removeprefix('#'), 16):06x}u"
+            for role in ("background", "screen", "focus")]
+
+
 def launcher_includes(platform: str) -> list[str]:
     """The folders the launcher's sources include from: its own, the
     platform's, the game data's, miniz's, the player's, for the menu's
@@ -648,6 +657,8 @@ def build_launcher(destination: Path, target: str, environment: dict[str, str]) 
                   for name in zstd["sources"]]
     theirs += [(library, ["cc", "-std=gnu99", *compiler_flags(target), "-O2", "-w",
                           *launcher_includes(platform_of(target))]) for library in LIBRARIES]
+    if platform_of(target) == "windows":
+        includes.extend(launcher_theme())
     own = [(source, ["cc", *compiler_flags(target), *launcher["flags"], *includes, *launcher_includes(platform_of(target))])
            for source in launcher_sources(platform_of(target))]
     sdl2 = []

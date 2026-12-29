@@ -4,7 +4,8 @@
  * degrees with its own hard shadow. We use a layered window, so the card's
  * shadow falls on whatever is behind it. */
 #define COBJMACROS
-#include "unpack_dialog.h"
+#include "launcher_card.h"
+#include "card_layout.h"
 
 #include <windows.h>
 #include <gdiplus.h>
@@ -13,14 +14,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* ROM-in-a-Box's own colours from the default palette (desktop/designs.json).
- * Ink is the palette's background and the bar is its screen colour. */
-#define INK 0xff041738u
+/* The default palette from desktop/designs.json, as in the builder. */
+#define INK RIB_BRAND_BACKGROUND
 #define PAPER 0xffffffffu
-#define BAR 0xff1049c3u
-#define INK_R 0x04
-#define INK_G 0x17
-#define INK_B 0x38
+#define BAR RIB_BRAND_SCREEN
 
 /* The card in pixels at 96 dots per inch. */
 enum {
@@ -51,7 +48,9 @@ typedef struct {
 
 struct UnpackDialog {
     Look look;
-    wchar_t *title;
+    Card card;
+    RECT body, primary, secondary;
+    int paper_width;
     HWND window;
     HDC canvas_dc;
     HBITMAP canvas_bitmap;
@@ -98,11 +97,6 @@ static int prepare(const UnpackLook *given, Look *look) {
     return 0;
 }
 
-static void measure(float scale, int *width, int *height) {
-    *width = (int)((CARD_WIDTH + SHADOW) * scale + 0.5f);
-    *height = (int)((CARD_HEIGHT + SHADOW) * scale + 0.5f);
-}
-
 static void fill(GpGraphics *graphics, ARGB colour, float x, float y, float width, float height) {
     GpSolidFill *brush;
     GdipCreateSolidFill(colour, &brush);
@@ -125,17 +119,128 @@ static void logo(GpGraphics *graphics, const Look *look, float x, float y, float
     GdipResetWorldTransform(graphics);
 }
 
-static void draw(GpGraphics *graphics, const Look *look, const wchar_t *title, double done, float scale) {
-    const float card_width = CARD_WIDTH * scale;
-    const float card_height = CARD_HEIGHT * scale;
+static GpFont *lettering(const Look *look, float pixels) {
+    GpFont *font = NULL;
+    if (GdipCreateFont(look->family, pixels, FontStyleBold, UnitPixel, &font) != Ok)
+        GdipCreateFont(look->family, pixels, FontStyleRegular, UnitPixel, &font);
+    return font;
+}
+
+/* Measure with the same private font and width that we use for painting.
+ * Keep explicit paragraph breaks, and let GDI+ wrap within each paragraph. */
+static float words(GpGraphics *g, const Look *look, const wchar_t *text, RectF box,
+                   float pixels, ARGB colour, int centred, int measuring) {
+    GpFont *font = lettering(look, pixels);
+    GpStringFormat *format;
+    RectF measured = {0};
+    GpSolidFill *ink;
+    if (!font)
+        return 0;
+    GdipCreateStringFormat(centred ? StringFormatFlagsNoWrap : 0, LANG_NEUTRAL, &format);
+    if (centred) {
+        GdipSetStringFormatAlign(format, StringAlignmentCenter);
+        GdipSetStringFormatLineAlign(format, StringAlignmentCenter);
+    }
+    if (measuring)
+        GdipMeasureString(g, text, -1, font, &box, format, &measured, NULL, NULL);
+    else {
+        GdipCreateSolidFill(colour, &ink);
+        GdipDrawString(g, text, -1, font, &box, format, (GpBrush *)ink);
+        GdipDeleteBrush((GpBrush *)ink);
+    }
+    GdipDeleteStringFormat(format);
+    GdipDeleteFont(font);
+    return measured.Height;
+}
+
+static int px(float value) {
+    return (int)(value + 0.5f);
+}
+
+static RECT scaled(float s, int x, int y, int width, int height) {
+    return (RECT){px(x*s), px(y*s), px((x+width)*s), px((y+height)*s)};
+}
+
+static RectF box(RECT r) {
+    return (RectF){(REAL)r.left, (REAL)r.top, (REAL)(r.right-r.left), (REAL)(r.bottom-r.top)};
+}
+
+static int measure(UnpackDialog *d, float s) {
+    int width = CARD_WIDTH, height = CARD_HEIGHT;
+    d->scale = s;
+    if (d->card.body) {
+        GpBitmap *bitmap;
+        GpGraphics *g;
+        float text = 0;
+        CardLayout layout;
+        width = 570;
+        if (GdipCreateBitmapFromScan0(1, 1, 0, PixelFormat32bppPARGB, NULL, &bitmap) != Ok)
+            return 0;
+        if (GdipGetImageGraphicsContext((GpImage *)bitmap, &g) == Ok) {
+            GdipSetTextRenderingHint(g, TextRenderingHintAntiAliasGridFit);
+            text = words(g, &d->look, d->card.body, box(scaled(s, 28, 0, width - 56, 2000)),
+                         15*s, INK, 0, 1);
+            GdipDeleteGraphics(g);
+        }
+        GdipDisposeImage((GpImage *)bitmap);
+        if (text <= 0)
+            return 0;
+        layout = card_layout((int)(text/s) + 2);
+        height = layout.bottom;
+        d->body = scaled(s, 28, layout.text, width-56, layout.actions-18-layout.text);
+        d->primary = scaled(s, width-28-232-12-142, layout.actions, 142, 46);
+        d->secondary = scaled(s, width-28-232, layout.actions, 232, 46);
+    } else if (d->card.secondary) {
+        width = 414;
+        height = 146;
+        d->secondary = scaled(s, width-22-108, 84, 108, 40);
+    }
+    d->paper_width = width;
+    d->width = px((width + SHADOW)*s);
+    d->height = px((height + SHADOW)*s);
+    return 1;
+}
+
+static void button(GpGraphics *g, const Look *look, float s, RECT bounds, const wchar_t *label,
+                   int id, CardState state) {
+    RectF r = box(bounds);
+    int primary = id == IDYES;
+    int hot = state.hot == id;
+    int down = state.down == id;
+    float shift = down ? s : hot ? -s : 0;
+    float shadow = (primary ? 4 : 3)*s;
+    r.X += shift;
+    r.Y += shift;
+    if (state.focus == id) {
+        fill(g, BAR, r.X-7*s, r.Y-7*s, r.Width+14*s, r.Height+14*s);
+        fill(g, PAPER, r.X-4*s, r.Y-4*s, r.Width+8*s, r.Height+8*s);
+    }
+    if (hot && !down)
+        fill(g, INK, r.X+shadow, r.Y+shadow, r.Width, r.Height);
+    if (primary)
+        fill(g, hot || down ? RIB_BRAND_FOCUS : BAR, r.X, r.Y, r.Width, r.Height);
+    else {
+        fill(g, INK, r.X, r.Y, r.Width, r.Height);
+        fill(g, PAPER, r.X+s, r.Y+s, r.Width-2*s, r.Height-2*s);
+    }
+    words(g, look, label, r, (primary ? 15 : 13)*s, primary ? PAPER : INK, 1, 0);
+}
+
+static void draw(GpGraphics *graphics, const UnpackDialog *d, CardState state) {
+    const Look *look = &d->look;
+    const wchar_t *title = d->card.title;
+    double done = state.done;
+    float scale = d->scale;
+    const float card_width = d->paper_width * scale;
+    const float card_height = d->height - SHADOW * scale;
     const float border = BORDER * scale;
     const float text_left = TEXT_LEFT * scale;
-    const float text_width = (CARD_WIDTH - TEXT_LEFT - TEXT_RIGHT) * scale;
+    const float text_width = (d->paper_width - TEXT_LEFT - TEXT_RIGHT) * scale;
     const float bar_top = BAR_TOP * scale;
     const float bar_height = BAR_HEIGHT * scale;
     const float bar_border = BAR_BORDER * scale;
     const float logo_size = LOGO * scale;
-    const float logo_top = (card_height - logo_size) / 2;
+    const float logo_top = (d->card.body ? 16 : (CARD_HEIGHT - LOGO) / 2) * scale;
     ColorMatrix silhouette = {{{0}}};
     GpImageAttributes *shadow;
     GpFont *font = NULL;
@@ -158,15 +263,26 @@ static void draw(GpGraphics *graphics, const Look *look, const wchar_t *title, d
 
     /* The logo's shadow is the logo in ink, where it is opaque. */
     silhouette.m[3][3] = 1;
-    silhouette.m[4][0] = INK_R / 255.0f;
-    silhouette.m[4][1] = INK_G / 255.0f;
-    silhouette.m[4][2] = INK_B / 255.0f;
+    silhouette.m[4][0] = ((INK >> 16) & 255) / 255.0f;
+    silhouette.m[4][1] = ((INK >> 8) & 255) / 255.0f;
+    silhouette.m[4][2] = (INK & 255) / 255.0f;
     silhouette.m[4][4] = 1;
     GdipCreateImageAttributes(&shadow);
     GdipSetImageAttributesColorMatrix(shadow, ColorAdjustTypeDefault, TRUE, &silhouette, NULL, ColorMatrixFlagsDefault);
     logo(graphics, look, LOGO_LEFT * scale + LOGO_SHADOW * scale, logo_top + LOGO_SHADOW * scale, logo_size, shadow);
     GdipDisposeImageAttributes(shadow);
     logo(graphics, look, LOGO_LEFT * scale, logo_top, logo_size, NULL);
+
+    if (d->card.body) {
+        words(graphics, look, title, (RectF){text_left, 27*scale, text_width, 42*scale},
+              21*scale, INK, 0, 0);
+        words(graphics, look, d->card.body, box(d->body), 15*scale, INK, 0, 0);
+        button(graphics, look, scale, d->primary, d->card.primary, IDYES, state);
+        button(graphics, look, scale, d->secondary, d->card.secondary, IDNO, state);
+        return;
+    }
+    if (d->card.secondary)
+        button(graphics, look, scale, d->secondary, d->card.secondary, IDCANCEL, state);
 
     /* The title, on one line, cut with an ellipsis when it is long. */
     if (GdipCreateFont(look->family, TITLE_SIZE * scale, FontStyleBold, UnitPixel, &font) != Ok)
@@ -196,10 +312,14 @@ static void draw(GpGraphics *graphics, const Look *look, const wchar_t *title, d
 }
 
 static int bar_pixels(const UnpackDialog *dialog, double done) {
-    return (int)((CARD_WIDTH - TEXT_LEFT - TEXT_RIGHT - 2 * BAR_BORDER) * dialog->scale * done);
+    return (int)((dialog->paper_width - TEXT_LEFT - TEXT_RIGHT - 2 * BAR_BORDER) * dialog->scale * done);
 }
 
-static void present(UnpackDialog *dialog, double done) {
+int card_progress_changed(const UnpackDialog *dialog, double done) {
+    return bar_pixels(dialog, done) != dialog->bar_drawn;
+}
+
+void card_draw(UnpackDialog *dialog, CardState state) {
     GpBitmap *canvas;
     GpGraphics *graphics;
     POINT origin = {0, 0};
@@ -209,13 +329,13 @@ static void present(UnpackDialog *dialog, double done) {
                                   dialog->canvas_bits, &canvas) != Ok)
         return;
     if (GdipGetImageGraphicsContext((GpImage *)canvas, &graphics) == Ok) {
-        draw(graphics, &dialog->look, dialog->title, done, dialog->scale);
+        draw(graphics, dialog, state);
         GdipFlush(graphics, FlushIntentionSync);
         GdipDeleteGraphics(graphics);
     }
     GdipDisposeImage((GpImage *)canvas);
     UpdateLayeredWindow(dialog->window, NULL, NULL, &size, dialog->canvas_dc, &origin, 0, &blend, ULW_ALPHA);
-    dialog->bar_drawn = bar_pixels(dialog, done);
+    dialog->bar_drawn = bar_pixels(dialog, state.done);
 }
 
 static void answer(void) {
@@ -226,7 +346,17 @@ static void answer(void) {
     }
 }
 
-UnpackDialog *unpack_dialog_open(const UnpackLook *look) {
+HWND card_window(UnpackDialog *dialog) { return dialog->window; }
+
+RECT card_bounds(UnpackDialog *dialog, int id) {
+    if (id == IDYES)
+        return dialog->primary;
+    if (id == IDNO || id == IDCANCEL)
+        return dialog->secondary;
+    return dialog->body;
+}
+
+UnpackDialog *card_open(const UnpackLook *look, const Card *card) {
     WNDCLASSW description = {0};
     UnpackDialog *dialog = calloc(1, sizeof *dialog);
     POINT pointer = {0, 0};
@@ -241,7 +371,8 @@ UnpackDialog *unpack_dialog_open(const UnpackLook *look) {
         free(dialog);
         return NULL;
     }
-    dialog->title = _wcsdup(look->title ? look->title : L"");
+    dialog->card = *card;
+    dialog->card.title = _wcsdup(card->title ? card->title : L"");
 
     area.cbSize = sizeof area;
     format.bmiHeader.biSize = sizeof format.bmiHeader;
@@ -250,11 +381,19 @@ UnpackDialog *unpack_dialog_open(const UnpackLook *look) {
     previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     GetCursorPos(&pointer);
     monitor = MonitorFromPoint(pointer, MONITOR_DEFAULTTOPRIMARY);
-    GetMonitorInfoW(monitor, &area);
+    if (!GetMonitorInfoW(monitor, &area))
+        goto failed;
     if (GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi_x, &dpi_y) != S_OK)
         dpi_x = 96;
     dialog->scale = dpi_x / 96.0f;
-    measure(dialog->scale, &dialog->width, &dialog->height);
+    if (!dialog->card.title || !measure(dialog, dialog->scale))
+        goto failed;
+    if (dialog->width > area.rcWork.right - area.rcWork.left || dialog->height > area.rcWork.bottom - area.rcWork.top) {
+        float fit_x = (area.rcWork.right - area.rcWork.left) / (float)dialog->width;
+        float fit_y = (area.rcWork.bottom - area.rcWork.top) / (float)dialog->height;
+        if (!measure(dialog, dialog->scale * min(fit_x, fit_y) * 0.95f))
+            goto failed;
+    }
 
     format.bmiHeader.biWidth = dialog->width;
     format.bmiHeader.biHeight = -dialog->height;
@@ -265,28 +404,37 @@ UnpackDialog *unpack_dialog_open(const UnpackLook *look) {
     dialog->canvas_dc = CreateCompatibleDC(screen);
     ReleaseDC(NULL, screen);
     dialog->canvas_bitmap = CreateDIBSection(dialog->canvas_dc, &format, DIB_RGB_COLORS, &dialog->canvas_bits, NULL, 0);
-    if (!dialog->canvas_bitmap) {
-        SetThreadDpiAwarenessContext(previous);
-        unpack_dialog_close(dialog);
-        return NULL;
-    }
+    if (!dialog->canvas_bitmap)
+        goto failed;
     SelectObject(dialog->canvas_dc, dialog->canvas_bitmap);
 
     description.lpfnWndProc = DefWindowProcW;
     description.hInstance = GetModuleHandleW(NULL);
-    description.lpszClassName = window_class;
-    description.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_APPSTARTING);
+    description.lpszClassName = card->secondary ? L"RomInABoxQuestion" : window_class;
+    description.hCursor = LoadCursorW(NULL, card->secondary ? (LPCWSTR)IDC_ARROW : (LPCWSTR)IDC_APPSTARTING);
     RegisterClassW(&description);
-    dialog->window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, window_class, dialog->title, WS_POPUP,
+    dialog->window = CreateWindowExW(WS_EX_LAYERED | (card->secondary ? WS_EX_APPWINDOW : WS_EX_TOOLWINDOW),
+                                     description.lpszClassName, dialog->card.title, WS_POPUP,
                                      (area.rcWork.left + area.rcWork.right - dialog->width) / 2,
                                      (area.rcWork.top + area.rcWork.bottom - dialog->height) / 2, dialog->width,
                                      dialog->height, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    if (!dialog->window)
+        goto failed;
     SetThreadDpiAwarenessContext(previous);
-    if (!dialog->window) {
-        unpack_dialog_close(dialog);
+    return dialog;
+
+failed:
+    SetThreadDpiAwarenessContext(previous);
+    unpack_dialog_close(dialog);
+    return NULL;
+}
+
+UnpackDialog *unpack_dialog_open(const UnpackLook *look) {
+    Card card = {.title = look->title};
+    UnpackDialog *dialog = card_open(look, &card);
+    if (!dialog)
         return NULL;
-    }
-    present(dialog, 0);
+    card_draw(dialog, (CardState){0});
     ShowWindow(dialog->window, SW_SHOWNOACTIVATE);
     answer();
     return dialog;
@@ -295,8 +443,8 @@ UnpackDialog *unpack_dialog_open(const UnpackLook *look) {
 void unpack_dialog_progress(UnpackDialog *dialog, double done) {
     if (!dialog)
         return;
-    if (bar_pixels(dialog, done) != dialog->bar_drawn)
-        present(dialog, done);
+    if (card_progress_changed(dialog, done))
+        card_draw(dialog, (CardState){.done = done});
     answer();
 }
 
@@ -305,36 +453,38 @@ void unpack_dialog_close(UnpackDialog *dialog) {
         return;
     if (dialog->window)
         DestroyWindow(dialog->window);
-    if (dialog->canvas_bitmap)
-        DeleteObject(dialog->canvas_bitmap);
     if (dialog->canvas_dc)
         DeleteDC(dialog->canvas_dc);
+    if (dialog->canvas_bitmap)
+        DeleteObject(dialog->canvas_bitmap);
     forget(&dialog->look);
-    free(dialog->title);
+    free((void *)dialog->card.title);
     free(dialog);
 }
 
 int unpack_dialog_picture(const UnpackLook *given, double done, unsigned dpi, const wchar_t *png) {
+    Card card = {.title = given->title};
+    return card_picture(given, &card, (CardState){.done = done}, dpi, png);
+}
+
+int card_picture(const UnpackLook *given, const Card *card, CardState state, unsigned dpi, const wchar_t *png) {
     /* image/png's encoder. */
     static const CLSID png_encoder = {0x557cf406, 0x1a04, 0x11d3, {0x9a, 0x73, 0x00, 0x00, 0xf8, 0x1e, 0xf3, 0x2e}};
-    Look look;
+    UnpackDialog d = {.card = *card};
     GpBitmap *canvas;
     GpGraphics *graphics;
     float scale = dpi / 96.0f;
-    int width;
-    int height;
     int written = -1;
-    if (prepare(given, &look) != 0)
+    if (prepare(given, &d.look) != 0)
         return -1;
-    measure(scale, &width, &height);
-    if (GdipCreateBitmapFromScan0(width, height, 0, PixelFormat32bppPARGB, NULL, &canvas) == Ok) {
+    if (measure(&d, scale) && GdipCreateBitmapFromScan0(d.width, d.height, 0, PixelFormat32bppPARGB, NULL, &canvas) == Ok) {
         if (GdipGetImageGraphicsContext((GpImage *)canvas, &graphics) == Ok) {
-            draw(graphics, &look, given->title ? given->title : L"", done, scale);
+            draw(graphics, &d, state);
             GdipDeleteGraphics(graphics);
             written = GdipSaveImageToFile((GpImage *)canvas, png, &png_encoder, NULL) == Ok ? 0 : -1;
         }
         GdipDisposeImage((GpImage *)canvas);
     }
-    forget(&look);
+    forget(&d.look);
     return written;
 }
