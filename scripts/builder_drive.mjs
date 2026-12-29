@@ -74,11 +74,10 @@ function ask(command, request) {
   return parsed.result;
 }
 
-/**
- * Answer browser requests with the same CLI commands as the desktop shell.
- */
 const ANSWERS = {
-  "/__rominabox/enhancements": (query) => ask("enhancements", JSON.parse(query.get("request"))),
+  ...Object.fromEntries(["enhancements", "expected-folder", "split-drop"].map(command =>
+    ["/__rominabox/" + command, query => ask(command, JSON.parse(query.get("request")))])),
+  "/__rominabox/import-settings": (query) => ask("import-settings", { ...JSON.parse(query.get("request")), source: undefined }),
   "/__rominabox/traveling": (query) => ask("content", { rom: query.get("path") || "", system: query.get("system") || null, files: JSON.parse(query.get("files") || "null") || undefined }),
   "/__rominabox/firmware": (query) => ask("firmware", { system: query.get("system") || "", files: query.getAll("file") }),
   "/__rominabox/recommended-filters": (query) => ask("recommended-filters", { system: query.get("system") || "", catalogName: query.get("catalogName") }),

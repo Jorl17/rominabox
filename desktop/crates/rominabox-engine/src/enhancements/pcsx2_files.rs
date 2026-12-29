@@ -2,8 +2,6 @@
 //! inside the engine, where we select the settings suitable for export.
 
 use serde::Serialize;
-use std::fs;
-use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 mod disc;
@@ -38,24 +36,7 @@ fn default_root() -> Option<PathBuf> {
     base.map(|path| path.join("PCSX2"))
 }
 
-const INI_LIMIT: u64 = 2 * 1024 * 1024;
-const UNREADABLE: &str = "We couldn't read the PCSX2 settings. Choose another settings file.";
-
-fn read(path: &Path, limit: u64) -> Result<Option<String>, String> {
-    match fs::metadata(path) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Ok(info) if info.is_file() && info.len() <= limit => {}
-        _ => return Err(UNREADABLE.into()),
-    }
-    let mut text = String::new();
-    fs::File::open(path)
-        .and_then(|file| file.take(limit + 1).read_to_string(&mut text))
-        .map_err(|_| UNREADABLE)?;
-    if text.len() as u64 > limit || text.contains('\0') {
-        return Err(UNREADABLE.into());
-    }
-    Ok(Some(text))
-}
+use super::import::{read, INI_LIMIT, UNREADABLE};
 
 fn configured_folder(root: &Path, value: &str) -> Result<PathBuf, String> {
     let path = value

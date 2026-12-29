@@ -1307,15 +1307,10 @@ export function App() {
                   />
                   <ExportDetails
                     options={options}
-                    windows={platform === "both" || exportTarget === "windows"}
+                    request={exportRequest()}
                     value={draft.windowsContent}
                     change={(value) => update("windowsContent", value)}
                   />
-                  {!bridge.native && (
-                    <p className="note">
-                      Export is available in the desktop app.
-                    </p>
-                  )}
                 </>
               )}
             </>

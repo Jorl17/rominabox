@@ -78,6 +78,10 @@ vi.mock("./bridge", async (importOriginal) => {
       return actual.inspectGame(path, online, systemOverride, files);
     },
     hotkeyDefaults: (system: string) => hotkeyDefaultsWithCli(system),
+    splitDrop: async (paths: string[]) =>
+      cliResult<import("./bridge").Dropped>("split-drop", { paths }),
+    importSettings: async (request: import("./bridge").ImportRequest) =>
+      cliResult<import("./bridge").Review>("import-settings", request),
     enhancements: async (request: import("./bridge").OptionQuery) =>
       cliResult<import("./bridge").Available>("enhancements", request),
     recommendedFilters: (system: string, catalogName?: string) =>
@@ -190,7 +194,7 @@ function cliResult<T>(command: string, request: object): T {
     result?: T;
     message?: string;
   };
-  if (parsed.type !== "result" || !parsed.result) {
+  if (parsed.type !== "result" || parsed.result === undefined) {
     throw new Error(parsed.message || stdout);
   }
   return parsed.result;

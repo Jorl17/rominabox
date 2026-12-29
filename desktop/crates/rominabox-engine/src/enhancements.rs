@@ -12,7 +12,7 @@ mod discovery;
 pub mod import;
 pub use discovery::{Available, Query};
 mod pcee2;
-pub mod pcsx2_files;
+mod pcsx2_files;
 pub(crate) use pcee2::ps2_bios;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Deserialize, Serialize)]

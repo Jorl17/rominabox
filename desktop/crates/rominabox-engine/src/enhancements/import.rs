@@ -6,6 +6,32 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod pcsx2;
+mod request;
+pub use request::{Request, Review};
+use std::{
+    fs,
+    io::{self, Read},
+    path::Path,
+};
+pub(super) const INI_LIMIT: u64 = 2 * 1024 * 1024;
+pub(super) const UNREADABLE: &str =
+    "We couldn't read these settings. Choose another settings file.";
+
+pub(super) fn read(path: &Path, limit: u64) -> Result<Option<String>, String> {
+    match fs::metadata(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Ok(info) if info.is_file() && info.len() <= limit => {}
+        _ => return Err(UNREADABLE.into()),
+    }
+    let mut text = String::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(limit + 1).read_to_string(&mut text))
+        .map_err(|_| UNREADABLE)?;
+    if text.len() as u64 > limit || text.contains('\0') {
+        return Err(UNREADABLE.into());
+    }
+    Ok(Some(text))
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]

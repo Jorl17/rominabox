@@ -1,3 +1,4 @@
+import { useState, useEffect } from "react";
 import { exportProduct, type Platform } from "./ExportChoices";
 import { Check, ChevronRight, FolderOpen } from "lucide-react";
 import { Help, Checkbox } from "./Help";
@@ -6,16 +7,42 @@ import { formatBytes } from "./inspection";
 import type { Options } from "./GameOptions";
 
 export function ExportDetails({
-  windows,
+  request,
   value,
   change,
   options,
 }: {
-  windows: boolean;
+  request: bridge.ExportRequest;
   value: bridge.WindowsContent;
   change: (next: bridge.WindowsContent) => void;
   options: Options;
 }) {
+  const windows = request.target === "windows" || !!request.bothPlatforms;
+  const [expected, setExpected] = useState(false);
+  const input =
+    windows && request.rom
+      ? JSON.stringify({
+          ...request,
+          target: "windows",
+          windowsContent: { installation: "prompt", layout: "automatic" },
+        })
+      : "";
+  useEffect(() => {
+    let current = true;
+    setExpected(false);
+    if (input)
+      bridge
+        .expectedFolder(JSON.parse(input))
+        .then((needed) => {
+          if (current) setExpected(needed);
+        })
+        .catch((error) => {
+          if (current && bridge.native) options.fail(error);
+        });
+    return () => {
+      current = false;
+    };
+  }, [input]);
   return (
     <>
       {options.conflict && (
@@ -34,39 +61,47 @@ export function ExportDetails({
             <ChevronRight size={16} />
             Advanced
           </summary>
-          <Checkbox
-            label="Always use a Data folder"
-            checked={value.layout === "folder"}
-            onChange={(checked) =>
-              change({ ...value, layout: checked ? "folder" : "automatic" })
-            }
-            help="Normally the Windows app is a single file. Large games get a separate folder automatically. Turn this on to use a folder even for small games."
-          />
-          <div className="labeled-choice">
-            <div>
-              <label htmlFor="folder-install">If there’s a Data folder</label>{" "}
-              <Help label="About installing game files">
-                Installing moves the game files to a fixed place on this PC so
-                the player can move the app on its own. If the files stay beside
-                the app, move them together.
-              </Help>
-            </div>
-            <select
-              id="folder-install"
-              value={value.installation}
-              onChange={(event) =>
-                change({
-                  ...value,
-                  installation: event.target
-                    .value as bridge.WindowsContent["installation"],
-                })
+          {expected ? (
+            <p className="note">
+              The Windows app will come with a Data folder for the game files.
+            </p>
+          ) : (
+            <Checkbox
+              label="Always use a Data folder"
+              checked={value.layout === "folder"}
+              onChange={(checked) =>
+                change({ ...value, layout: checked ? "folder" : "automatic" })
               }
-            >
-              <option value="prompt">Ask once</option>
-              <option value="automatic">Install automatically</option>
-              <option value="off">Keep beside the app</option>
-            </select>
-          </div>
+              help="Normally the Windows app is a single file. Large games get a separate folder automatically. Turn this on to use a folder even for small games."
+            />
+          )}
+          {(expected || value.layout === "folder") && (
+            <div className="labeled-choice">
+              <div>
+                <label htmlFor="folder-install">On first launch</label>{" "}
+                <Help label="About installing game files">
+                  Installing moves the game files to a fixed place on this PC so
+                  the player can move the app on its own. If the files stay
+                  beside the app, move them together.
+                </Help>
+              </div>
+              <select
+                id="folder-install"
+                value={value.installation}
+                onChange={(event) =>
+                  change({
+                    ...value,
+                    installation: event.target
+                      .value as bridge.WindowsContent["installation"],
+                  })
+                }
+              >
+                <option value="prompt">Ask once</option>
+                <option value="automatic">Install automatically</option>
+                <option value="off">Keep beside the app</option>
+              </select>
+            </div>
+          )}
         </details>
       )}
     </>

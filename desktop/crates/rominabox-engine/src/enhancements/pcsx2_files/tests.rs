@@ -1,8 +1,47 @@
 use super::*;
 use rominabox_scratch::Scratch;
+use std::fs;
 
 #[path = "../../../tests/chd_writer/mod.rs"]
 mod chd_writer;
+
+#[test]
+fn review_combines_global_preferences_with_this_edition_and_edits() {
+    let base = Scratch::dir("effective-pcsx2");
+    fs::create_dir(base.join("inis")).unwrap();
+    fs::create_dir(base.join("gamesettings")).unwrap();
+    fs::write(base.join("disc.iso"), image()).unwrap();
+    fs::write(
+        base.join("inis/PCSX2.ini"),
+        "[EmuCore/GS]\nupscale_multiplier=2\nLoadTextureReplacementsAsync=false",
+    )
+    .unwrap();
+    fs::write(
+        base.join("gamesettings").join(GAME),
+        "[EmuCore/GS]\nupscale_multiplier=4",
+    )
+    .unwrap();
+    let review = |edits| {
+        let request: crate::enhancements::import::Request =
+            serde_json::from_value(serde_json::json!({
+                "system":"ps2", "target":"windows", "edits":edits,
+                "source": {"kind":"installation","folder":*base,"rom":base.join("disc.iso")}
+            }))
+            .unwrap();
+        serde_json::to_value(request.review().unwrap()).unwrap()
+    };
+    let result = review("");
+    assert_eq!(result["origin"], "matched");
+    assert_eq!(result["global"], true);
+    let values = &result["imported"]["values"];
+    assert_eq!(values["EmuCore/GS/upscale_multiplier"], "4");
+    assert_eq!(values["EmuCore/GS/LoadTextureReplacementsAsync"], "false");
+    assert_eq!(
+        review("[EmuCore/GS]\nupscale_multiplier=6")["imported"]["values"]
+            ["EmuCore/GS/upscale_multiplier"],
+        "6"
+    );
+}
 
 const GAME: &str = "SCES-12345_464C450E.ini";
 

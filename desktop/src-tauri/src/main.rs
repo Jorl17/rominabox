@@ -21,6 +21,41 @@ use tauri::{Emitter, Manager};
 mod updates;
 
 #[tauri::command]
+async fn expected_folder(
+    app: tauri::AppHandle,
+    mut request: packaging::ExportRequest,
+) -> Result<bool, String> {
+    let places = places(&app);
+    let target = packaging::ExportTarget::Windows;
+    request.core = None;
+    request.core_cache = places.core_cache(target.target()).ok();
+    request.runtime_kit = if packaging::ExportTarget::of_host() == Some(target) {
+        resource(&app, "runtime")?
+    } else {
+        PathBuf::new()
+    };
+    tauri::async_runtime::spawn_blocking(move || packaging::expected_folder(&request))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn split_drop(paths: Vec<PathBuf>) -> Result<rominabox_engine::content::DropSelection, String> {
+    tauri::async_runtime::spawn_blocking(move || rominabox_engine::content::split_drop(&paths))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn import_settings(
+    request: rominabox_engine::enhancements::import::Request,
+) -> Result<rominabox_engine::enhancements::import::Review, String> {
+    tauri::async_runtime::spawn_blocking(move || request.review())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn enhancements(
     request: rominabox_engine::enhancements::Query,
 ) -> Result<rominabox_engine::enhancements::Available, String> {
@@ -606,6 +641,9 @@ fn main() {
             intel_macs_default,
             assess_firmware,
             enhancements,
+            expected_folder,
+            split_drop,
+            import_settings,
             recommended_filters,
             check_hotkeys,
             hotkey_defaults,

@@ -24,11 +24,82 @@ export type Picture = { path: string; url: string };
 export type Enhancements = {
   choices: Record<string, string>;
   texturePack?: string;
+  imported?: Imported;
+};
+type Adapter = "pcsx2" | "libretro";
+export type Imported = { adapter: Adapter; values: Record<string, string> };
+export type SettingsSource =
+  | { kind: "installation"; rom: string; folder?: string }
+  | { kind: "file"; path: string };
+export type ImportRequest = Pick<OptionQuery, "system" | "target"> & {
+  selection: Enhancements;
+  source?: SettingsSource;
+  edits?: string;
+};
+export type Review = {
+  imported: Imported;
+  global: boolean;
+  origin: "matched" | "legacy" | "selected" | "notFound" | "unknownDisc" | null;
+  applied: {
+    key: string;
+    label: string;
+    value: string;
+    control?: string;
+    choice?: string;
+    overrides: boolean;
+  }[];
+  skipped: { key: string; reason: string }[];
+};
+export async function pickSettings(adapter: Adapter, directory = false) {
+  const path = await open({
+    multiple: false,
+    directory,
+    title: directory ? "Choose your PCSX2 folder" : "Choose game settings",
+    filters: directory
+      ? undefined
+      : [
+          {
+            name: "Game settings",
+            extensions: [adapter === "pcsx2" ? "ini" : "opt"],
+          },
+        ],
+  });
+  return typeof path === "string" ? path : null;
+}
+export function importSettings(request: ImportRequest): Promise<Review> {
+  if (native) return invoke("import_settings", { request });
+  return askWalkthrough(
+    "import-settings",
+    new URLSearchParams({ request: JSON.stringify(request) }),
+    "Couldn’t read these settings.",
+  );
+}
+export function splitDrop(paths: string[]): Promise<Dropped> {
+  if (native) return invoke("split_drop", { paths });
+  return askWalkthrough(
+    "split-drop",
+    new URLSearchParams({ request: JSON.stringify({ paths }) }),
+    "Couldn’t read these files.",
+  );
+}
+export type Dropped = {
+  rom: string | null;
+  added: string[];
+  texturePack: string | null;
 };
 export type WindowsContent = {
   layout: "automatic" | "folder";
   installation: "prompt" | "automatic" | "off";
 };
+export function expectedFolder(request: ExportRequest): Promise<boolean> {
+  if (native) return invoke("expected_folder", { request });
+  return askWalkthrough(
+    "expected-folder",
+    new URLSearchParams({ request: JSON.stringify(request) }),
+    "Couldn’t check the game size.",
+  );
+}
+
 export type GameOption = {
   key: string;
   label: string;
@@ -39,6 +110,7 @@ export type GameOption = {
 };
 export type Available = {
   controls: GameOption[];
+  settingsImport: Adapter | null;
   intelMacsAvailable: boolean;
   textures: { acceptsZip: boolean; images?: number } | null;
 };

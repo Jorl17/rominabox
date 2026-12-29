@@ -70,7 +70,7 @@ pub(super) fn profile(target: Target) -> Profile {
         "disabled",
         SWITCH,
     );
-    p.control(TextureLoading,Textures,"Load textures","Loading in the background keeps the game moving. Waiting for each texture can prevent a brief glimpse of the original.",Ini("EmuCore/GS","LoadTextureReplacementsAsync"),"true",&[("true","In the background"),("false","Before showing them")]);
+    p.control(TextureLoading,Textures,"When to load images","Loading in the background keeps the game moving. Waiting for each texture can prevent a brief glimpse of the original.",Ini("EmuCore/GS","LoadTextureReplacementsAsync"),"true",&[("true","In the background"),("false","Before showing them")]);
     p.control(Precache,Textures,"Load the whole pack at startup","Can reduce pauses during play. Large packs may need several gigabytes of memory and take longer to start.",Ini("EmuCore/GS","PrecacheTextureReplacements"),"false",&[("false","Off"),("true","On")]);
     p.control(Blending,Picture,"Blending accuracy","Increase this if shadows or transparent effects look wrong. Higher settings can slow the game.",Key("pcsx2_blending_accuracy"),"basic",&[("minimum","Minimum"),("basic","Basic"),("medium","Medium"),("high","High"),("full","Full"),("maximum","Maximum")]);
     p.control(TextureFiltering,Picture,"Texture filtering","Choose how to smooth textures as they grow or shrink. The original setting follows the game.",Key("pcsx2_texture_filtering"),"bilinear_ps2",&[("bilinear_ps2","Original"),("nearest","Nearest"),("bilinear_forced","Bilinear"),("bilinear_forced_sprite","Bilinear except sprites")]);
