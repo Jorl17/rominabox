@@ -1517,12 +1517,12 @@ async function main() {
         code = 1;
         return;
       }
-      const note = await page.locator(".note").innerText();
+      const note = await page.locator(".screen-3").innerText();
       const create = page.getByRole("button", {
         name: "Create app",
         exact: true,
       });
-      if (!(await create.isDisabled()) || !note.includes("desktop app")) {
+      if (!(await create.isDisabled()) || note.includes("Export is available in the desktop app")) {
         console.error("export is not the disabled browser step");
         code = 1;
         return;

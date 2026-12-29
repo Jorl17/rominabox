@@ -1,15 +1,22 @@
 import { act } from "react";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { button, click, container, openMenu } from "./App.testing";
 
 describe("App workflow", () => {
-  it("presents export as an honest disabled integration step", async () => {
+  beforeAll(() => {
+    vi.stubGlobal("__ROMINABOX_EXPORT_TARGET__", "macos");
+  });
+  afterAll(() => {
+    vi.unstubAllGlobals();
+  });
+  it("keeps the preview disabled without desktop instructions", async () => {
     await openMenu();
+    await act(async () => {});
     act(() => click(button("Next")));
 
     expect(container.querySelector("h1")?.textContent).toBe("Export your game");
-    expect(container.textContent).toContain(
+    expect(container.textContent).not.toContain(
       "Export is available in the desktop app.",
     );
     expect(container.textContent?.toLowerCase() ?? "").not.toContain("zip");
@@ -19,5 +26,41 @@ describe("App workflow", () => {
     act(() => click(saveHelp));
     expect(document.body.textContent?.toLowerCase() ?? "").not.toContain("zip");
     expect(button("Create app").disabled).toBe(true);
+    expect(container.querySelector("#folder-install")).toBeNull();
+  });
+
+  it("only asks about installation when a cartridge needs a folder", async () => {
+    await openMenu();
+    await act(async () => {});
+    act(() => click(button("Next")));
+    const change = container.querySelector(
+      ".destination.platform > button",
+    ) as HTMLButtonElement;
+    act(() => change.click());
+    const windows = Array.from(
+      container.querySelectorAll(".platform-choices label"),
+    ).find((l) => l.textContent?.trim() === "Windows") as HTMLLabelElement;
+    await act(async () => windows.click());
+    const advanced = container.querySelector(
+      ".screen-3 details.advanced",
+    ) as HTMLDetailsElement;
+    act(() => advanced.querySelector("summary")!.click());
+    expect(advanced.textContent).toContain("Always use a Data folder");
+    expect(advanced.querySelector("#folder-install")).toBeNull();
+    const force = advanced.querySelector(
+      "input[type=checkbox]",
+    ) as HTMLInputElement;
+    await act(async () => force.click());
+    const policy = advanced.querySelector(
+      "#folder-install",
+    ) as HTMLSelectElement;
+    expect(policy.value).toBe("prompt");
+    expect(Array.from(policy.options).map((o) => o.value)).toEqual([
+      "prompt",
+      "automatic",
+      "off",
+    ]);
+    await act(async () => force.click());
+    expect(advanced.querySelector("#folder-install")).toBeNull();
   });
 });
