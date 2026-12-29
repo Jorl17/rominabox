@@ -348,7 +348,10 @@ impl Library {
         let app = self.own_app(&game, "delete")?;
         let deleted = match self.layout {
             Layout::Macos => remove_folder(&app),
-            Layout::Windows => remove_file(&app),
+            Layout::Windows => {
+                crate::packaging::supporting::uninstall(&app, &self.root, identity)?;
+                remove_file(&app)
+            }
         };
         deleted.map_err(|error| format!("We could not delete {}: {error}", app.display()))?;
         self.forget(identity)

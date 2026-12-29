@@ -235,6 +235,72 @@ pub(crate) fn resolve(
     ))
 }
 
+/// Remove only the installed revision described by this program. The portable
+/// folder, including any copy beside the program, belongs to the player.
+pub(crate) fn uninstall(program: &Path, local: &Path, identity: &str) -> Result<(), String> {
+    let damaged =
+        || "We couldn't verify the installed game files. We left them in place.".to_string();
+    let Some(text) = windows_pack::content_index(program).map_err(|_| damaged())? else {
+        return Ok(());
+    };
+    let (header, records) = text.split_once('\n').ok_or_else(damaged)?;
+    let fields = header.split('\t').collect::<Vec<_>>();
+    let ["RIBCONTENT1", game, id, _, _, _] = fields.as_slice() else {
+        return Err(damaged());
+    };
+    if *game != identity
+        || game.len() != super::launch_plan::IDENTITY_CHARS
+        || !game.bytes().all(|b| b.is_ascii_hexdigit())
+        || format!("{:x}", Sha256::digest(records.as_bytes())) != *id
+    {
+        return Err(damaged());
+    }
+    let mut parent = local.to_path_buf();
+    for part in ["ROM-in-a-Box", "Content", game] {
+        parent.push(part);
+        if !parent.try_exists().map_err(|_| damaged())? {
+            return Ok(());
+        }
+        if !regular(&parent, true) {
+            return Err(damaged());
+        }
+    }
+    let root = parent.join(id);
+    let failed = |e: io::Error| format!("We couldn't remove the installed game files. {e}");
+    if root.try_exists().map_err(failed)? {
+        let marker = fields[..3].join("\t");
+        if !matches_folder(&root, &marker, records)
+            || inventory(&root, true, &AtomicBool::new(false))
+                .map_err(|_| damaged())?
+                .1
+                != records
+        {
+            return Err(damaged());
+        }
+        for line in records.lines() {
+            let path = root.join(line.splitn(4, '\t').nth(3).ok_or_else(damaged)?);
+            fs::remove_file(&path).map_err(failed)?;
+            for dir in path.ancestors().skip(1).take_while(|d| *d != root) {
+                if fs::remove_dir(dir).is_err() {
+                    break;
+                }
+            }
+        }
+        fs::remove_file(root.join(MARKER)).map_err(failed)?;
+        let _ = fs::remove_dir(&root);
+    }
+    let choice = root.with_extension("choice");
+    if regular(&choice, false)
+        && matches!(
+            fs::read_to_string(&choice).as_deref(),
+            Ok("portable" | "declined")
+        )
+    {
+        fs::remove_file(choice).map_err(failed)?;
+    }
+    Ok(())
+}
+
 /// Publish the Data folder before the program. Never replace a folder, even
 /// when the author agrees to replace an executable with the same name.
 pub(super) fn publish(
@@ -333,6 +399,36 @@ mod tests {
             .unwrap();
             assert!(find().is_err());
         }
+    }
+
+    #[test]
+    fn only_remove_installed_files_that_still_match_the_export() {
+        let root = Scratch::dir("rominabox-installed");
+        let app = root.join("stage");
+        let content = app.join("Resources/content");
+        let program = root.join("Original.exe");
+        let launcher = app.join("player.exe");
+        let cancelled = AtomicBool::new(false);
+        fs::create_dir_all(content.join("tracks")).unwrap();
+        fs::write(&launcher, "player").unwrap();
+        fs::write(content.join("tracks/1.bin"), "track").unwrap();
+        let data = detach(&content, &program, GAME, Installation::Prompt, &cancelled).unwrap();
+        windows_pack::pack(&app, &launcher, "runtime", &program, &cancelled).unwrap();
+        let marker = fs::read_to_string(data.join(MARKER)).unwrap();
+        let parent = root.join("ROM-in-a-Box/Content").join(GAME);
+        let installed = parent.join(marker.split('\t').next_back().unwrap());
+        fs::create_dir_all(installed.join("tracks")).unwrap();
+        fs::write(installed.join(MARKER), marker).unwrap();
+        fs::write(installed.join("tracks/1.bin"), "wrong").unwrap();
+        fs::write(parent.join("other"), "keep").unwrap();
+        let choice = installed.with_extension("choice");
+        fs::write(&choice, "portable").unwrap();
+        assert!(uninstall(&program, &root, GAME).is_err());
+        assert!(installed.exists());
+        fs::write(installed.join("tracks/1.bin"), "track").unwrap();
+        uninstall(&program, &root, GAME).unwrap();
+        assert!(!installed.exists() && !choice.exists());
+        assert!(parent.join("other").exists() && data.join("tracks/1.bin").exists());
     }
 
     #[test]

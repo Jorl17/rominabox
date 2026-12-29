@@ -230,7 +230,7 @@ fn sampled_size(path: &Path, size: u64, cancelled: &AtomicBool) -> Result<u64, E
 
 fn is_program(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
-    lower.ends_with(".exe") || lower.ends_with(".dll")
+    lower.ends_with(".exe") || lower.ends_with(".dll") || lower.ends_with("/content.index")
 }
 
 /// The error for a failure to read or write `path` while we pack.
@@ -405,22 +405,35 @@ pub(crate) struct Unpacked {
     pub runtime: String,
 }
 
-/// Unpack the game in the one program `program` into the empty `folder`: its
-/// launcher, the bytes before the first file, under the launcher's name, and
-/// every other file at its path. We check every file against its SHA-256.
-pub(crate) fn unpack(program: &Path, folder: &Path) -> io::Result<Unpacked> {
+
+struct PackedGame {
+    file: File,
+    runtime: String,
+    program_name: String,
+    head_hash: [u8; 32],
+    head_size: u64,
+    entries: Vec<(String, [u64; 3], [u8; 32])>,
+}
+
+// Read the index once. Even a small runtime update can involve a multi-GB disc.
+fn open_pack(program: &Path) -> io::Result<PackedGame> {
     let invalid = |what: &str| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {what}", program.display()));
-    let bytes = fs::read(program)?;
-    let length = bytes.len();
-    if length < 24 || &bytes[length - 8..] != TRAILER_MAGIC {
+    let mut file = File::open(program)?;
+    let end = file.seek(SeekFrom::End(-24))?;
+    let mut trailer = [0; 24];
+    file.read_exact(&mut trailer)?;
+    if &trailer[16..] != TRAILER_MAGIC {
         return Err(invalid("not a packed game"));
     }
-    let number = |at: usize| -> io::Result<u64> {
-        bytes.get(at..at + 8).map(|slice| u64::from_le_bytes(slice.try_into().unwrap())).ok_or_else(|| invalid("cut short"))
-    };
-    let index_at = number(length - 24)? as usize;
-    let index_length = number(length - 16)? as usize;
-    let index = bytes.get(index_at..index_at + index_length).ok_or_else(|| invalid("index out of the file"))?;
+    let index_at = u64::from_le_bytes(trailer[..8].try_into().unwrap());
+    let length = u64::from_le_bytes(trailer[8..16].try_into().unwrap());
+    if index_at.checked_add(length) != Some(end) || length > 128 << 20 {
+        return Err(invalid("index out of the file"));
+    }
+    file.seek(SeekFrom::Start(index_at))?;
+    let mut bytes = vec![0; length as usize];
+    file.read_exact(&mut bytes)?;
+    let index = bytes.as_slice();
     let mut index = Cursor { bytes: index, at: 0 };
     if index.take(8).ok_or_else(|| invalid("index cut short"))? != INDEX_MAGIC {
         return Err(invalid("no index"));
@@ -444,9 +457,68 @@ pub(crate) fn unpack(program: &Path, folder: &Path) -> io::Result<Unpacked> {
         Some((runtime, program_name, head_hash, entries))
     };
     let (runtime, program_name, head_hash, entries) = parse().ok_or_else(|| invalid("index cut short"))?;
-    let first = entries.iter().map(|(_, [offset, _, _], _)| *offset as usize).min().unwrap_or(index_at);
-    let head = &bytes[..first];
-    if <[u8; 32]>::from(Sha256::digest(head)) != head_hash {
+    if !safe_path(&program_name) || program_name.contains('/') {
+        return Err(invalid("invalid launcher name"));
+    }
+    let mut head_size = index_at;
+    for (name, [offset, packed, _], _) in &entries {
+        if !safe_path(name) || !offset.checked_add(*packed).is_some_and(|end| end <= index_at) {
+            return Err(invalid("a file outside the game"));
+        }
+        head_size = head_size.min(*offset);
+    }
+    Ok(PackedGame { file, runtime, program_name, head_hash, head_size, entries })
+}
+
+fn safe_path(name: &str) -> bool {
+    !name.contains(['\\', ':']) && name.split('/').all(|part| !part.is_empty() && !part.ends_with(['.', ' ']))
+}
+
+fn decode(file: &mut File, [offset, packed, size]: [u64; 3], whole: [u8; 32], mut out: impl Write) -> io::Result<()> {
+    file.seek(SeekFrom::Start(offset))?;
+    let mut decoder = ruzstd::decoding::StreamingDecoder::new(file.take(packed))
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    let mut digest = Sha256::new();
+    let mut left = size;
+    let mut block = vec![0; 256 * 1024];
+    loop {
+        let n = decoder.read(&mut block)?;
+        if n == 0 { break; }
+        left = left.checked_sub(n as u64).ok_or_else(|| io::Error::other("File too large"))?;
+        digest.update(&block[..n]);
+        out.write_all(&block[..n])?;
+    }
+    if left != 0 || <[u8; 32]>::from(digest.finalize()) != whole {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "The packed file is damaged."));
+    }
+    out.flush()
+}
+
+/// Read only the inventory when removing installed content.
+pub(super) fn content_index(program: &Path) -> io::Result<Option<String>> {
+    let mut pack = open_pack(program)?;
+    let name = format!("{}/{}", crate::launch_contract::windows_part!(Resources), super::supporting::INDEX);
+    for (path, numbers, hash) in pack.entries {
+        if path == name {
+            if numbers[2] > 64 << 20 {
+                return Err(io::Error::other("The game file list is too large."));
+            }
+            let mut text = Vec::new();
+            decode(&mut pack.file, numbers, hash, &mut text)?;
+            return String::from_utf8(text).map(Some).map_err(io::Error::other);
+        }
+    }
+    Ok(None)
+}
+
+/// Unpack the launcher and its resources into a fresh staging directory.
+pub(crate) fn unpack(program: &Path, folder: &Path) -> io::Result<Unpacked> {
+    let invalid = |what: &str| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {what}", program.display()));
+    let PackedGame { mut file, runtime, program_name, head_hash, head_size, entries } = open_pack(program)?;
+    file.rewind()?;
+    let mut head = Vec::new();
+    (&mut file).take(head_size).read_to_end(&mut head)?;
+    if <[u8; 32]>::from(Sha256::digest(&head)) != head_hash {
         return Err(invalid("the launcher does not match its hash"));
     }
     let id_free = runtime
@@ -456,22 +528,12 @@ pub(crate) fn unpack(program: &Path, folder: &Path) -> io::Result<Unpacked> {
         .ok_or_else(|| invalid("the runtime folder has no pack id"))?;
     let launcher = folder.join(&program_name);
     fs::write(&launcher, head)?;
-    for (path, [offset, packed, size], whole) in entries {
-        if path.split('/').any(|part| part.is_empty() || part == "." || part == "..") || path.contains('\\') {
-            return Err(invalid("a file outside the game"));
-        }
-        let frame = bytes.get(offset as usize..(offset + packed) as usize).ok_or_else(|| invalid("a file out of the program"))?;
-        let mut decoder = ruzstd::decoding::StreamingDecoder::new(frame).map_err(|error| invalid(&error.to_string()))?;
-        let mut content = Vec::with_capacity(size as usize);
-        decoder.read_to_end(&mut content)?;
-        if content.len() as u64 != size || <[u8; 32]>::from(Sha256::digest(&content)) != whole {
-            return Err(invalid(&format!("{path} does not match its hash")));
-        }
+    for (path, numbers, whole) in entries {
         let destination = folder.join(&path);
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(destination, content)?;
+        decode(&mut file, numbers, whole, BufWriter::new(File::create(destination)?))?;
     }
     Ok(Unpacked { launcher, runtime: id_free })
 }

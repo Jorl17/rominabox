@@ -308,7 +308,7 @@ export function UninstallGame({
     >
       <p>
         This permanently deletes the game&apos;s app, at {game.app}, and all of
-        its saves, states, memory cards, controls and settings.
+        its installed game files, saves, states, memory cards, controls and settings.
       </p>
     </Confirm>
   );
