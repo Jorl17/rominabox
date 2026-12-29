@@ -459,6 +459,11 @@
         "sfc",
         "smc"
       ],
+      "companions": [
+        {
+          "group": "msu1"
+        }
+      ],
       "catalog": "Nintendo - Super Nintendo Entertainment System",
       "cores": [
         {

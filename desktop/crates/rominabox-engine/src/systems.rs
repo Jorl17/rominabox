@@ -95,7 +95,7 @@ pub struct System {
     pub sheets: Vec<Sheet>,
     /// Siblings a sheet does not name. Optional unless `required`.
     #[serde(default)]
-    pub companions: Vec<Companion>,
+    pub companions: Vec<CompanionRule>,
     /// Extensions from which we recognise this console but cannot export it
     /// yet. A declared sheet is not one of these.
     #[serde(default)]
@@ -164,7 +164,20 @@ pub struct Sheet {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(untagged, deny_unknown_fields)]
+pub enum CompanionRule {
+    Sibling(Companion),
+    Group { group: CompanionGroup },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CompanionGroup {
+    Msu1,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Companion {
     #[serde(default)]
     pub when: Option<String>,
@@ -294,6 +307,20 @@ pub struct FirmwareRequirement {
 }
 
 impl System {
+    pub(crate) fn siblings(&self) -> impl Iterator<Item = &Companion> {
+        self.companions.iter().filter_map(|rule| match rule {
+            CompanionRule::Sibling(file) => Some(file),
+            CompanionRule::Group { .. } => None,
+        })
+    }
+
+    pub(crate) fn companion_groups(&self) -> impl Iterator<Item = CompanionGroup> + '_ {
+        self.companions.iter().filter_map(|rule| match rule {
+            CompanionRule::Group { group } => Some(*group),
+            CompanionRule::Sibling(_) => None,
+        })
+    }
+
     /// The picture filters we recommend for a game of this console, whose name
     /// in the No-Intro catalog is `catalog_name` when we identified it.
     pub fn recommended_filters(&self, catalog_name: Option<&str>) -> &[String] {

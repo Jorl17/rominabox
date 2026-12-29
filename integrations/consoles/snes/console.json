@@ -12,7 +12,12 @@
       "sfc",
       "smc"
     ],
-    "category": "cartridge"
+    "category": "cartridge",
+    "companions": [
+      {
+        "group": "msu1"
+      }
+    ]
   },
   "recognition": {
     "copierHeader": 512,

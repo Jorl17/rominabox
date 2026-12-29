@@ -527,6 +527,20 @@ pub struct Sheet {
     pub parser: SheetParser,
 }
 
+/// A single sibling by extension, or a group of related files with specific naming rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum CompanionRule {
+    Sibling(Companion),
+    Group { group: CompanionGroup },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CompanionGroup {
+    Msu1,
+}
+
 /// A sibling file that the sheet does not name.
 ///
 /// With LibCrypt the subchannel data is in an `.sbi` beside the disc. With
@@ -573,7 +587,7 @@ pub struct Content {
     pub sheets: Vec<Sheet>,
     /// Siblings the sheet does not name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub companions: Vec<Companion>,
+    pub companions: Vec<CompanionRule>,
     /// `cartridge` or `disc`.
     pub category: String,
 }

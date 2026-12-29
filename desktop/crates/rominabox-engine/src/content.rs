@@ -1,9 +1,7 @@
 //! Collect every file needed to load a game, and no other file.
 //!
-//! A cartridge is one file. A sheet lists other files. In the console
-//! package we declare which sheets each console uses, so we do not handle
-//! each console here. We use this code for exports and for project
-//! archives, so neither of them can leave a disc track out.
+//! In each console package we declare the sheets and companion files for
+//! that console. We use the same rules for exports and project archives.
 
 use std::collections::HashSet;
 use std::fs;
@@ -279,24 +277,30 @@ impl Walk<'_> {
             staging,
             role,
         });
-        for companion in companions_for(&extension, systems) {
-            let Some(stem) = absolute.file_stem() else {
-                continue;
-            };
+        let siblings = companions_for(&extension, systems).into_iter().map(|rule| {
+            let stem = absolute.file_stem().unwrap_or_default();
             let directory = absolute.parent().unwrap_or(root);
-            let sibling = directory.join(stem).with_extension(&companion.extension);
+            (directory.join(stem).with_extension(rule.extension), rule.required)
+        });
+        let members = if role == FileRole::Game {
+            groups::files(absolute, systems)
+        } else {
+            Vec::new()
+        };
+        for (sibling, required) in siblings.chain(members.into_iter().map(|path| (path, false))) {
+            let extension = extension_of(&sibling);
             if sibling == absolute {
                 continue;
             }
             if !sibling.is_file() {
-                if companion.required {
+                if required {
                     let name = sibling
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| companion.extension.clone());
+                        .unwrap_or_else(|| extension.clone());
                     return Err(format!(
                         "missing {} file {name} (from {})",
-                        companion.extension,
+                        extension,
                         absolute.display()
                     ));
                 }
@@ -307,7 +311,7 @@ impl Walk<'_> {
                 .ok_or_else(|| format!("support file has no name: {}", sibling.display()))?;
             let sibling_relative = relative.with_file_name(sibling_name);
             if self.left_out.iter().any(|left| left.as_str() == sibling_name.to_string_lossy()) {
-                if companion.required {
+                if required {
                     return Err(format!(
                         "{} cannot be left out: the game needs it",
                         sibling_name.to_string_lossy()
@@ -320,23 +324,19 @@ impl Walk<'_> {
                 FolderPath::Unreadable(error) => {
                     return Err(format!(
                         "resolve {} {}: {error}",
-                        companion.extension,
+                        extension,
                         sibling.display()
                     ));
                 }
                 FolderPath::Outside => {
                     return Err(format!(
                         "{} file escapes the game content folder: {}",
-                        companion.extension,
+                        extension,
                         sibling_relative.display()
                     ));
                 }
             };
-            self.gather(
-                &resolved,
-                &sibling_relative,
-                FileRole::Companion { required: companion.required },
-            )?;
+            self.gather(&resolved, &sibling_relative, FileRole::Companion { required })?;
         }
         let mut followed = false;
         for reference in references {
@@ -435,7 +435,7 @@ fn sheet_parser(extension: &str, systems: &[&System]) -> Option<SheetParser> {
 fn companions_for(host: &str, systems: &[&System]) -> Vec<Companion> {
     let mut found: Vec<Companion> = Vec::new();
     for system in systems {
-        for companion in &system.companions {
+        for companion in system.siblings() {
             if !companion_applies(companion, host) {
                 continue;
             }
@@ -467,7 +467,7 @@ fn companions_for(host: &str, systems: &[&System]) -> Vec<Companion> {
     for companion in &mut found {
         companion.required = !hosts.is_empty()
             && hosts.iter().all(|system| {
-                system.companions.iter().any(|candidate| {
+                system.siblings().any(|candidate| {
                     candidate.required
                         && candidate
                             .extension
@@ -698,10 +698,7 @@ fn declared_sheet_parser(extension: &str) -> Option<SheetParser> {
     sheet_parser(extension, &systems)
 }
 
-/// Disc files of the same name, for which a package lists `dropped` as a
-/// companion. A CHD does not name its `.sbi`, so we keep that subchannel
-/// file with the disc because the package lists a companion with the same
-/// stem and that extension.
+/// Find a game for a dropped companion by the same rules we use at export.
 fn companion_hosts(dropped: &Path) -> Vec<PathBuf> {
     let extension = extension_of(dropped);
     let Some(stem) = dropped.file_stem() else {
@@ -712,8 +709,9 @@ fn companion_hosts(dropped: &Path) -> Vec<PathBuf> {
     };
     let mut hosts: Vec<PathBuf> = Vec::new();
     for system in systems::registry() {
+        hosts.extend(groups::hosts(dropped, system));
         for host_extension in &system.extensions {
-            let applies = system.companions.iter().any(|companion| {
+            let applies = system.siblings().any(|companion| {
                 companion.extension.eq_ignore_ascii_case(&extension)
                     && companion_applies(companion, host_extension)
             });
@@ -920,8 +918,7 @@ fn extension_of(path: &Path) -> String {
 fn is_support_extension(extension: &str) -> bool {
     systems::registry().iter().any(|system| {
         system
-            .companions
-            .iter()
+            .siblings()
             .any(|companion| companion.extension.eq_ignore_ascii_case(extension))
     })
 }
@@ -976,6 +973,7 @@ fn validate_relative_content_path(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+mod groups;
 mod patched;
 pub use patched::{CompressedPatches, Unpacked};
 #[cfg(test)]

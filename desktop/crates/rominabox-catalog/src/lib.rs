@@ -431,7 +431,10 @@ impl Catalog {
                     parsers.insert(key, (id.clone(), sheet.parser));
                 }
             }
-            for companion in &console.content.companions {
+            for rule in &console.content.companions {
+                let model::CompanionRule::Sibling(companion) = rule else {
+                    continue;
+                };
                 let Some(when) = &companion.when else {
                     continue;
                 };

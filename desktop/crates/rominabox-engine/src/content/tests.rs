@@ -119,8 +119,7 @@ fn every_console_declares_what_travels_with_its_games() {
     let required = |id: &str| -> Vec<String> {
         systems::find(id)
             .unwrap()
-            .companions
-            .iter()
+            .siblings()
             .filter(|companion| companion.required)
             .map(|companion| {
                 format!(
@@ -134,8 +133,7 @@ fn every_console_declares_what_travels_with_its_games() {
     let optional = |id: &str| -> Vec<String> {
         systems::find(id)
             .unwrap()
-            .companions
-            .iter()
+            .siblings()
             .filter(|companion| !companion.required)
             .map(|companion| {
                 format!(
@@ -186,6 +184,10 @@ fn every_console_declares_what_travels_with_its_games() {
         );
         assert!(required(id).is_empty() && optional(id).is_empty(), "{id}");
     }
+    assert_eq!(
+        systems::find("snes").unwrap().companion_groups().collect::<Vec<_>>(),
+        [systems::CompanionGroup::Msu1]
+    );
     let declared: Vec<&str> = systems::registry()
         .iter()
         .flat_map(|system| system.recognize_only.iter().map(String::as_str))
