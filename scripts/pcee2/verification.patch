@@ -1,0 +1,788 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 4acbdfee79994f6cd28d1bf941dcfbe50b2a283e..a94f373762dd6caded1761fecfea278ecc270479 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -6,0 +7,20 @@ What changed in the libretro core of this fork, newest first. Changes that come
++- On macOS, the core can allocate emulated RAM and mirrored graphics memory in a frontend running under App Sandbox.
++
++- Windows OpenGL games now set up sharing on the frontend thread before starting the renderer. This avoids asking the driver to share directly from a context that another thread still has current while loading a save state.
++- If a game fails to start while the frontend is taking a save state, the snapshot request returns failure instead of leaving the frontend stuck on the loading screen.
++- On Windows, the log now includes the frontend and pbuffer pixel formats and the error for each requested OpenGL version if the graphics thread cannot create a shared context.
++- If the virtual machine fails to start after the frontend has accepted a game, the core now reports the startup error and asks the frontend to close the game instead of showing a black screen indefinitely.
++- On Windows, the OpenGL renderer creates its shared context on the same device context as the frontend so drivers that reject sharing across drawables can start the game.
++
++- You can select 5× and 6× in Internal Resolution. Both GPU presentation and readback support the larger frames, including 512-line PAL output.
++
++- At 4× internal resolution we now pass all 2048 lines of a 512-line PAL frame to the frontend on the readback path, including Metal. Previously we scaled the image down to 1920 lines.
++
++- Texture replacement ZIPs keep one file-backed reader per active map. Consecutive texture loads from the same pack reuse its directory, including background loads. Switching archives closes the previous reader.
++
++- The experimental Metal renderer for OpenGL alternates between two shared textures. It presents the current frame on each call and checks that OpenGL has finished reading the other texture before Metal reuses it.
++
++- macOS has an experimental Metal renderer option that shares an IOSurface with an OpenGL core frontend. It avoids per-frame CPU readback and keeps the existing Metal option available.
++
++- Texture Replacements can now read packs from the system directory or from a textures folder next to the game. Default keeps the setting from PCSX2.ini. The new option does not move texture dumps.
++
+diff --git a/README.md b/README.md
+index bedc46ba0ee63067162f01b76139b2caa67327ab..1baa1c7601f9d8ae736d47de35513d724e7a143b 100644
+--- a/README.md
++++ b/README.md
+@@ -37 +37 @@ This project is not affiliated with or endorsed by the PCSX2 team.
+-| Metal renderer | ✅ macOS: libretro has no Metal hardware context, so the GS renders on its own Metal device and each frame is copied back to the frontend (the readback path), whatever video driver RetroArch runs. The Vulkan renderer also runs on Metal, through MoltenVK and sharing the frontend's device |
++| Metal renderer | macOS. Metal copies frames to the frontend. The experimental shared surface mode requires an OpenGL core frontend and skips CPU readback. |
+@@ -57,4 +57,21 @@ libretro context negotiation and hands over the rendered image directly, with
+-no GPU readback in the way. Everything else (OpenGL, software, D3D, or a
+-frontend that refuses HW render) falls back to the per-frame readback path,
+-which is double-buffered on the GS thread and costs one frame of latency;
+-`PCEE2_READBACK=1` forces it on Vulkan too, for A/B testing.
++no GPU readback in the way. OpenGL can also copy into the frontend's
++framebuffer on the GPU. Use `PCEE2_READBACK=1` to force readback for testing.
++
++On macOS, select **Metal (OpenGL shared surface, experimental)** and restart
++the content to use the Metal renderer with an OpenGL core frontend.
++The GS renders into an IOSurface. The frontend thread imports that surface
++and blits it to the current libretro framebuffer. The copy stays on the GPU.
++This mode requires a desktop OpenGL 3.2 core context and does not draw the
++software lightgun crosshair. For other video drivers choose the regular
++**Metal** option, which sends the frontend pixels in system memory.
++
++### Texture replacement packs
++
++Select **Texture Replacements** under Graphics and restart the game.
++**System** reads from `system/pcsx2/textures`. **Next to content** reads from
++`textures` in the same folder as the disc image or playlist. In either
++folder put `SERIAL.zip` with its `replacements/` entries, or use
++`SERIAL/replacements/` for loose textures. Replace `SERIAL` with the disc
++serial. The core leaves texture dumps in the system folder. **Default**
++keeps the existing PCSX2.ini settings, including the default of no
++replacements without a configuration file.
+@@ -131 +148 @@ the exact steps on all three platforms.
+-| Renderer | Vulkan / paraLLEl-GS / OpenGL / Software | applies on the fly; between the hardware APIs, and to or from paraLLEl-GS, at the next start of the content |
++| Renderer | Vulkan / paraLLEl-GS / OpenGL / Metal (macOS) / Software | applies on the fly; between the hardware APIs, and to or from paraLLEl-GS, at the next start of the content |
+@@ -133 +150 @@ the exact steps on all three platforms.
+-| Internal Resolution | 1x–4x | applies on the fly, scales output too |
++| Internal Resolution | 1x–6x | Change during play. The exact frame size depends on the game and video mode. |
+diff --git a/pcee2-libretro/tests/display_geometry.cpp b/pcee2-libretro/tests/display_geometry.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..89d44d254d343245875efcee1887cc2cd57b5903
+--- /dev/null
++++ b/pcee2-libretro/tests/display_geometry.cpp
+@@ -0,0 +1,72 @@
++// SPDX-License-Identifier: GPL-3.0+
++
++// Link with the core and run without a game. Check the maximum frame a
++// frontend must accept on the readback path, before any GPU negotiation.
++#include "../libretro.h"
++
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++
++static unsigned maximum_scale;
++static bool offered[7];
++
++static bool Environment(unsigned command, void* data)
++{
++	if (command == RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION)
++	{
++		*static_cast<unsigned*>(data) = 2;
++		return true;
++	}
++
++	const retro_core_options_v2* options;
++	if (command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL)
++		options = static_cast<retro_core_options_v2_intl*>(data)->us;
++	else if (command == RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2)
++		options = static_cast<retro_core_options_v2*>(data);
++	else
++		return false;
++
++	for (auto* def = options->definitions; def->key; ++def)
++	{
++		if (std::strcmp(def->key, "pcsx2_upscale_multiplier") != 0)
++			continue;
++		for (const auto& entry : def->values)
++		{
++			if (!entry.value)
++				break;
++			const unsigned scale = std::strtoul(entry.value, nullptr, 10);
++			if (scale <= 6)
++				offered[scale] = true;
++			if (scale > maximum_scale)
++				maximum_scale = scale;
++		}
++	}
++	return true;
++}
++
++int main()
++{
++	retro_set_environment(Environment);
++	retro_system_av_info info{};
++	retro_get_system_av_info(&info);
++	const retro_game_geometry& g = info.geometry;
++	std::printf("Default %ux%u, maximum %ux%u, highest scale %ux\n",
++		g.base_width, g.base_height, g.max_width, g.max_height, maximum_scale);
++	for (unsigned scale = 1; scale <= 6; scale++)
++	{
++		if (!offered[scale])
++		{
++			std::fprintf(stderr, "Missing %ux internal resolution\n", scale);
++			return EXIT_FAILURE;
++		}
++	}
++	if (g.base_width != 640 || g.base_height != 480)
++		return EXIT_FAILURE;
++	if (g.max_width < 640 * maximum_scale || g.max_height < 512 * maximum_scale)
++	{
++		std::fprintf(stderr, "Cannot present a full PAL frame at %ux\n", maximum_scale);
++		return EXIT_FAILURE;
++	}
++	return EXIT_SUCCESS;
++}
+diff --git a/pcee2-libretro/tests/metal_gl.cpp b/pcee2-libretro/tests/metal_gl.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..7074ac5f31331157a48792e0b80527f1e87f70ed
+--- /dev/null
++++ b/pcee2-libretro/tests/metal_gl.cpp
+@@ -0,0 +1,245 @@
++// SPDX-License-Identifier: GPL-3.0+
++
++// Offscreen macOS libretro frontend. Use a disposable system and save
++// directory, a raw retro_serialize state and the same content for both runs.
++// Link with the core and -framework OpenGL. No display or audio device.
++#define GL_SILENCE_DEPRECATION
++#include "../libretro.h"
++#include <OpenGL/OpenGL.h>
++#include <OpenGL/gl3.h>
++
++#include <chrono>
++#include <cstdarg>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <fstream>
++#include <vector>
++
++namespace
++{
++	CGLContextObj context;
++	GLuint target, texture;
++	retro_hw_render_callback hw{};
++	const char* system_dir;
++	const char* saves;
++	const char* renderer;
++	const char* scale;
++	unsigned width, height, frames;
++	bool shared;
++	bool sample_frames;
++
++	void Check(bool condition, const char* message)
++	{
++		if (!condition)
++		{
++			std::fprintf(stderr, "%s\n", message);
++			std::exit(1);
++		}
++	}
++
++	void CreateContext()
++	{
++		CGLPixelFormatAttribute attributes[] = {kCGLPFAAccelerated, kCGLPFAOpenGLProfile,
++			static_cast<CGLPixelFormatAttribute>(kCGLOGLPVersion_3_2_Core), static_cast<CGLPixelFormatAttribute>(0)};
++		CGLPixelFormatObj format;
++		GLint count;
++		Check(CGLChoosePixelFormat(attributes, &format, &count) == kCGLNoError && count, "Missing pixel format");
++		Check(CGLCreateContext(format, nullptr, &context) == kCGLNoError, "CGL creation failed");
++		CGLDestroyPixelFormat(format);
++		Check(CGLSetCurrentContext(context) == kCGLNoError, "CGL activation failed");
++		glGenTextures(1, &texture);
++		glBindTexture(GL_TEXTURE_2D, texture);
++		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4096, 4096, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
++		glGenFramebuffers(1, &target);
++		glBindFramebuffer(GL_FRAMEBUFFER, target);
++		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
++		Check(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE, "Incomplete frontend FBO");
++		if (hw.context_reset)
++			hw.context_reset();
++	}
++
++	void DestroyContext()
++	{
++		if (hw.context_destroy)
++			hw.context_destroy();
++		glDeleteFramebuffers(1, &target);
++		glDeleteTextures(1, &texture);
++		CGLSetCurrentContext(nullptr);
++		CGLDestroyContext(context);
++	}
++
++	void Log(retro_log_level, const char* fmt, ...)
++	{
++		va_list args;
++		va_start(args, fmt);
++		std::vfprintf(stderr, fmt, args);
++		va_end(args);
++	}
++
++	bool Environment(unsigned cmd, void* data)
++	{
++		switch (cmd)
++		{
++			case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
++				*static_cast<const char**>(data) = system_dir;
++				return true;
++			case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
++				*static_cast<const char**>(data) = saves;
++				return true;
++			case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
++				static_cast<retro_log_callback*>(data)->log = Log;
++				return true;
++			case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
++				return *static_cast<retro_pixel_format*>(data) == RETRO_PIXEL_FORMAT_XRGB8888;
++			case RETRO_ENVIRONMENT_GET_VARIABLE:
++			{
++				auto& v = *static_cast<retro_variable*>(data);
++				if (!std::strcmp(v.key, "pcsx2_renderer"))
++					v.value = renderer;
++				else if (!std::strcmp(v.key, "pcsx2_upscale_multiplier"))
++					v.value = scale;
++				else if (!std::strcmp(v.key, "pcsx2_frame_limiter"))
++					v.value = "frontend";
++				else if (!std::strcmp(v.key, "pcsx2_widescreen_patches"))
++					v.value = "enabled";
++				else
++					return false;
++				return true;
++			}
++			case RETRO_ENVIRONMENT_SET_HW_RENDER:
++			{
++				auto& request = *static_cast<retro_hw_render_callback*>(data);
++				Check(shared && request.context_type == RETRO_HW_CONTEXT_OPENGL_CORE && request.bottom_left_origin,
++					"Unexpected hardware context");
++				request.get_current_framebuffer = []() -> uintptr_t { return target; };
++				hw = request;
++				return true;
++			}
++			case RETRO_ENVIRONMENT_SET_GEOMETRY:
++				return true;
++			case RETRO_ENVIRONMENT_SHUTDOWN:
++				Check(false, "Core requested shutdown");
++				return true;
++			default:
++				return false;
++		}
++	}
++
++	void Video(const void* data, unsigned w, unsigned h, size_t pitch)
++	{
++		if (!data)
++			return;
++		Check((data == RETRO_HW_FRAME_BUFFER_VALID) == shared, "Unexpected video path");
++		Check(w && h && w <= 4096 && h <= 4096, "Invalid frame dimensions");
++		if (!shared)
++		{
++			Check(pitch == w * 4, "Unexpected readback pitch");
++			glBindTexture(GL_TEXTURE_2D, texture);
++			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, data);
++		}
++		Check(glGetError() == GL_NO_ERROR, "OpenGL presentation error");
++		width = w;
++		height = h;
++		++frames;
++		// In capture mode, compare these samples across runs from the
++		// same state. A final image alone can miss a repeated frame.
++		if (sample_frames && w >= 64 && h >= 64)
++		{
++			unsigned char tile[64 * 64 * 4];
++			glBindFramebuffer(GL_READ_FRAMEBUFFER, target);
++			glReadPixels(w / 2 - 32, h / 2 - 32, 64, 64, GL_RGBA, GL_UNSIGNED_BYTE, tile);
++			Check(glGetError() == GL_NO_ERROR, "Frame sample failed");
++			uint64_t hash = 14695981039346656037ULL;
++			for (unsigned y = 0; y < 64; y++)
++			{
++				const auto* row = tile + (shared ? 63 - y : y) * 64 * 4;
++				for (unsigned x = 0; x < 64 * 4; x++)
++					hash = (hash ^ row[x]) * 1099511628211ULL;
++			}
++			std::fprintf(stderr, "frame %u %016llx\n", frames, static_cast<unsigned long long>(hash));
++		}
++	}
++
++	void Capture(const char* path)
++	{
++		std::vector<unsigned char> rgba(width * height * 4);
++		glBindFramebuffer(GL_READ_FRAMEBUFFER, target);
++		glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
++		Check(glGetError() == GL_NO_ERROR, "ReadPixels failed");
++		bool visible = false;
++		std::ofstream out(path, std::ios::binary);
++		out << "P6\n" << width << " " << height << "\n255\n";
++		std::vector<unsigned char> rgb(width * 3);
++		for (unsigned y = 0; y < height; ++y)
++		{
++			const auto* row = rgba.data() + (shared ? height - 1 - y : y) * width * 4;
++			for (unsigned x = 0; x < width; ++x)
++			{
++				const auto* pixel = row + x * 4;
++				Check(pixel[3] == 255, "Unexpected alpha");
++				visible |= pixel[0] || pixel[1] || pixel[2];
++				std::memcpy(rgb.data() + x * 3, pixel, 3);
++			}
++			out.write(reinterpret_cast<const char*>(rgb.data()), rgb.size());
++		}
++		Check(visible && out.good(), "Empty or unwritable frame");
++	}
++}
++
++int main(int argc, char** argv)
++{
++	Check(argc == 9, "usage: metal_gl SYSTEM SAVES GAME STATE metal|metal-gl SCALE FRAMES OUT.ppm|-");
++	system_dir = argv[1];
++	saves = argv[2];
++	renderer = argv[5];
++	shared = !std::strcmp(renderer, "metal-gl");
++	scale = argv[6];
++	const unsigned count = std::strtoul(argv[7], nullptr, 10);
++	const bool capture = std::strcmp(argv[8], "-") != 0;
++	Check(count >= 2 && count <= 10000, "Invalid frame count");
++	std::ifstream in(argv[4], std::ios::binary | std::ios::ate);
++	Check(in.good() && in.tellg() > 0, "Invalid state");
++	std::vector<char> state(in.tellg());
++	in.seekg(0);
++	Check(!!in.read(state.data(), state.size()), "Cannot read state");
++
++	retro_set_environment(Environment);
++	retro_set_video_refresh(Video);
++	retro_set_audio_sample([](int16_t, int16_t) {});
++	retro_set_audio_sample_batch([](const int16_t*, size_t n) { return n; });
++	retro_set_input_poll([]() {});
++	retro_set_input_state([](unsigned, unsigned, unsigned, unsigned) -> int16_t { return 0; });
++	retro_init();
++	retro_game_info game{argv[3], nullptr, 0, nullptr};
++	Check(retro_load_game(&game), "Load failed");
++	Check(!shared || (hw.context_reset && hw.context_destroy), "Missing GL lifecycle");
++	CreateContext();
++	retro_set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
++	Check(retro_unserialize(state.data(), state.size()), "Restore failed");
++	for (unsigned i = 0; i < 30; ++i)
++		retro_run();
++	glFinish();
++	frames = 0;
++	sample_frames = capture;
++	const auto start = std::chrono::steady_clock::now();
++	for (unsigned i = 0; i < count; ++i)
++	{
++		if (capture && i == count / 2)
++		{
++			DestroyContext();
++			CreateContext();
++		}
++		retro_run();
++	}
++	glFinish();
++	const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
++	std::printf("%s %s %ux%u %u/%u frames %.2f ms\n", renderer, scale, width, height, frames, count, elapsed.count());
++	Check(frames == count, "Missing frame");
++	if (capture)
++		Capture(argv[8]);
++	retro_unload_game();
++	DestroyContext();
++	retro_deinit();
++	return 0;
++}
+diff --git a/pcee2-libretro/tests/report_failed_boot.cpp b/pcee2-libretro/tests/report_failed_boot.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..96fc359d642a30adcaaa84bde8dccbe0b96112bb
+--- /dev/null
++++ b/pcee2-libretro/tests/report_failed_boot.cpp
+@@ -0,0 +1,92 @@
++// SPDX-License-Identifier: GPL-3.0+
++//
++// Link this C++17 frontend against pcee2_libretro and pass it an empty
++// directory. A BIOS boot is accepted synchronously but fails on the CPU thread.
++#include "../libretro.h"
++
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <filesystem>
++#include <string>
++#include <thread>
++
++static const auto frontend = std::this_thread::get_id();
++static std::string directory;
++static unsigned errors;
++static unsigned shutdowns;
++static unsigned frames;
++
++static bool RETRO_CALLCONV Environment(unsigned cmd, void* data)
++{
++	switch (cmd)
++	{
++		case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
++		case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
++			*static_cast<const char**>(data) = directory.c_str();
++			return true;
++		case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
++			return true;
++		case RETRO_ENVIRONMENT_GET_VARIABLE:
++		{
++			auto& var = *static_cast<retro_variable*>(data);
++			if (std::strcmp(var.key, "pcsx2_renderer") != 0)
++				return false;
++			var.value = "software";
++			return true;
++		}
++		case RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION:
++			*static_cast<unsigned*>(data) = 1;
++			return true;
++		case RETRO_ENVIRONMENT_SET_MESSAGE_EXT:
++		{
++			const auto& message = *static_cast<const retro_message_ext*>(data);
++			if (message.level != RETRO_LOG_ERROR)
++				return true;
++			if (std::this_thread::get_id() != frontend || !message.msg ||
++				!std::strstr(message.msg, "BIOS") || message.target == RETRO_MESSAGE_TARGET_LOG)
++				std::abort();
++			errors++;
++			return true;
++		}
++		case RETRO_ENVIRONMENT_SHUTDOWN:
++			if (std::this_thread::get_id() != frontend || errors != 1)
++				std::abort();
++			shutdowns++;
++			return true;
++		default:
++			return false;
++	}
++}
++
++int main(int argc, char** argv)
++{
++	if (argc != 2 || !std::filesystem::is_directory(argv[1]) || !std::filesystem::is_empty(argv[1]))
++		return 2;
++	directory = std::filesystem::absolute(argv[1]).string();
++	retro_set_environment(Environment);
++	retro_set_video_refresh([](const void*, unsigned, unsigned, size_t) { frames++; });
++	retro_init();
++	for (int session = 1; session <= 2; session++)
++	{
++		errors = shutdowns = frames = 0;
++		if (!retro_load_game(nullptr))
++			return 2;
++		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
++		while (!shutdowns && std::chrono::steady_clock::now() < deadline)
++		{
++			retro_run();
++			std::this_thread::sleep_for(std::chrono::milliseconds(10));
++		}
++		std::fprintf(stderr, "Session %d: %u frames, %u errors, %u shutdowns\n", session, frames, errors, shutdowns);
++		retro_unload_game();
++		if (errors != 1 || shutdowns != 1)
++		{
++			retro_deinit();
++			return 1;
++		}
++	}
++	retro_deinit();
++	return 0;
++}
+diff --git a/pcee2-libretro/tests/sandbox_memory.cpp b/pcee2-libretro/tests/sandbox_memory.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..61d32407af58fd770dcb75ef3d2d951f3a6a9507
+--- /dev/null
++++ b/pcee2-libretro/tests/sandbox_memory.cpp
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: GPL-3.0+
++
++// Run as a command-line executable signed with com.apple.security.app-sandbox.
++// Exercise an offset alias as used by fastmem and a wrap as used by GS.
++#include "common/HostSys.h"
++#include <cstdio>
++
++int main()
++{
++	constexpr size_t page = __pagesize;
++	void* handle = HostSys::CreateSharedMemory(HostSys::GetFileMappingName("pcsx2").c_str(), page * 2);
++	if (!handle)
++	{
++		std::fprintf(stderr, "Cannot create shared VM memory\n");
++		return 1;
++	}
++
++	auto area = SharedMemoryMappingArea::Create(page * 4, true);
++	if (!area)
++		return 2;
++	u8* original = area->Map(handle, 0, area->BasePointer(), page * 2, PageAccess_ReadWrite());
++	u8* alias = area->Map(handle, page, area->OffsetPointer(page * 2), page, PageAccess_ReadWrite());
++	u8* wrap = area->Map(handle, 0, area->OffsetPointer(page * 3), page, PageAccess_ReadWrite());
++	HostSys::DestroySharedMemory(handle);
++	if (!original || !alias || !wrap)
++		return 3;
++
++	original[page] = 42;
++	wrap[0] = 17;
++	const bool shared = alias[0] == 42 && original[0] == 17;
++	if (!area->Unmap(wrap, page) || !area->Unmap(alias, page) || !area->Unmap(original, page * 2))
++		return 4;
++	return shared ? 0 : 5;
++}
+diff --git a/pcee2-libretro/tests/serialize_failed_boot.cpp b/pcee2-libretro/tests/serialize_failed_boot.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..5527e5bf35ab17acee45db061981d96df10df954
+--- /dev/null
++++ b/pcee2-libretro/tests/serialize_failed_boot.cpp
+@@ -0,0 +1,121 @@
++// SPDX-License-Identifier: GPL-3.0+
++//
++// A frontend can request an undo snapshot as soon as retro_load_game returns.
++// Boot without firmware in an empty system directory to fail asynchronously.
++// Build with c++ -std=c++17 serialize_failed_boot.cpp -o check (-ldl on Linux).
++// Run: check <path to core> <empty scratch directory>
++#include "../libretro.h"
++
++#include <atomic>
++#include <chrono>
++#include <cstdarg>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <filesystem>
++#include <thread>
++#include <vector>
++
++#ifdef _WIN32
++#include <windows.h>
++#else
++#include <dlfcn.h>
++#endif
++
++static const char* directory;
++static std::atomic<bool> boot_failed{false};
++
++static void RETRO_CALLCONV Log(retro_log_level, const char* format, ...)
++{
++	char message[2048];
++	va_list args;
++	va_start(args, format);
++	std::vsnprintf(message, sizeof(message), format, args);
++	va_end(args);
++	std::fputs(message, stderr);
++	if (std::strstr(message, "VMManager::Initialize() failed"))
++		boot_failed.store(true);
++}
++
++static bool RETRO_CALLCONV Environment(unsigned command, void* data)
++{
++	switch (command)
++	{
++		case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
++		case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
++			*static_cast<const char**>(data) = directory;
++			return true;
++		case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
++			static_cast<retro_log_callback*>(data)->log = Log;
++			return true;
++		case RETRO_ENVIRONMENT_GET_VARIABLE:
++		{
++			auto& var = *static_cast<retro_variable*>(data);
++			if (std::strcmp(var.key, "pcsx2_renderer") != 0)
++				return false;
++			var.value = "software";
++			return true;
++		}
++		case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
++			return true;
++		default:
++			return false;
++	}
++}
++
++int main(int argc, char** argv)
++{
++	if (argc != 3 || !std::filesystem::is_directory(argv[2]) || !std::filesystem::is_empty(argv[2]))
++	{
++		std::fprintf(stderr, "Usage: %s <core> <empty scratch directory>\n", argv[0]);
++		return 2;
++	}
++	const auto root = std::filesystem::absolute(argv[2]).string();
++	directory = root.c_str();
++#ifdef _WIN32
++	const auto library = LoadLibraryA(argv[1]);
++#define SYMBOL(name) GetProcAddress(library, #name)
++#else
++	const auto library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
++#define SYMBOL(name) dlsym(library, #name)
++#endif
++	if (!library)
++	{
++		std::fprintf(stderr, "Could not load %s\n", argv[1]);
++		return 2;
++	}
++#define BIND(name) auto name = reinterpret_cast<decltype(&::name)>(SYMBOL(name)); if (!name) return 2
++	BIND(retro_set_environment);
++	BIND(retro_init);
++	BIND(retro_serialize_size);
++	BIND(retro_load_game);
++	BIND(retro_serialize);
++	BIND(retro_unload_game);
++	BIND(retro_deinit);
++#undef BIND
++#undef SYMBOL
++	retro_set_environment(Environment);
++	retro_init();
++	std::vector<unsigned char> buffer(retro_serialize_size());
++	std::thread([] {
++		std::this_thread::sleep_for(std::chrono::seconds(10));
++		std::fprintf(stderr, "Timed out waiting for the frontend call to return (boot failed: %d)\n", int(boot_failed.load()));
++		std::_Exit(1);
++	}).detach();
++	for (int session = 0; session < 2; session++)
++	{
++		boot_failed.store(false);
++		if (!retro_load_game(nullptr))
++			return 2;
++		std::fprintf(stderr, "Requesting snapshot during boot %d\n", session + 1);
++		if (retro_serialize(buffer.data(), buffer.size()))
++			return 1;
++		std::fprintf(stderr, "Snapshot declined\n");
++		retro_unload_game();
++		if (!boot_failed.load())
++			return 2;
++	}
++	retro_deinit();
++	std::puts("PASS: failed boots release the frontend and allow a new session");
++	return 0;
++}
+diff --git a/pcee2-libretro/tests/texture_archives.cpp b/pcee2-libretro/tests/texture_archives.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..4beede6639e11a89b06095690ef00d9ba02de98c
+--- /dev/null
++++ b/pcee2-libretro/tests/texture_archives.cpp
+@@ -0,0 +1,84 @@
++// SPDX-License-Identifier: GPL-3.0+
++
++// Standalone test. Link against the core's common, fmt and libzip libraries.
++#include "pcsx2/GS/Renderers/HW/GSTextureArchive.h"
++
++#include "common/ScopedGuard.h"
++
++#include <chrono>
++#include <cstdio>
++#include <filesystem>
++
++#define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "Failed at line %d: %s\n", __LINE__, #expr); return 1; } } while (0)
++
++static bool MakeArchive(const char* path, const char* data)
++{
++	auto* archive = zip_open(path, ZIP_CREATE | ZIP_EXCL, nullptr);
++	if (!archive)
++		return false;
++	for (const char* entry : {"first", "second"})
++	{
++		auto* source = zip_source_buffer(archive, data, 1, 0);
++		if (!source || zip_file_add(archive, entry, source, 0) < 0)
++		{
++			if (source)
++				zip_source_free(source);
++			zip_discard(archive);
++			return false;
++		}
++	}
++	if (!zip_close(archive))
++		return true;
++	zip_discard(archive);
++	return false;
++}
++
++static bool Read(GSTextureArchive& reader, const char* path, int index, char expected, unsigned* closes = nullptr)
++{
++	zip_error_t error{};
++	auto [lock, archive] = reader.Acquire(path, &error);
++	zip_error_fini(&error);
++	if (!archive)
++		return false;
++	// libzip releases this state on close, even for read-only archives.
++	if (closes && zip_register_progress_callback_with_state(archive, 0.1, [](zip_t*, double, void*) {},
++		[](void* data) { ++*static_cast<unsigned*>(data); }, closes) != 0)
++		return false;
++	char byte = 0;
++	auto entry = zip_fopen_index_managed(archive, index, 0);
++	return entry && zip_fread(entry.get(), &byte, 1) == 1 && byte == expected;
++}
++
++int main()
++{
++	namespace fs = std::filesystem;
++	const auto root = fs::temp_directory_path() / ("pcee2-zip-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
++	CHECK(fs::create_directory(root));
++	const auto a = (root / "a.zip").string();
++	const auto b = (root / "b.zip").string();
++	const ScopedGuard cleanup([&]() {
++		std::error_code ec;
++		fs::remove(a, ec);
++		fs::remove(b, ec);
++		fs::remove(root, ec);
++	});
++	CHECK(MakeArchive(a.c_str(), "a"));
++	CHECK(MakeArchive(b.c_str(), "b"));
++	unsigned closes = 0;
++	{
++		GSTextureArchive reader;
++		CHECK(Read(reader, a.c_str(), 0, 'a', &closes));
++		for (int i = 0; i < 120; ++i)
++			CHECK(Read(reader, a.c_str(), i % 2, 'a'));
++		CHECK(closes == 0);
++		CHECK(Read(reader, b.c_str(), 1, 'b', &closes));
++		CHECK(closes == 1);
++		CHECK(fs::remove(a));
++		CHECK(!Read(reader, a.c_str(), 0, 'a'));
++		CHECK(closes == 2);
++		CHECK(MakeArchive(a.c_str(), "c"));
++		CHECK(Read(reader, a.c_str(), 1, 'c', &closes));
++	}
++	CHECK(closes == 3);
++	return 0;
++}
+diff --git a/pcee2-libretro/tests/wgl_frontend_share.cpp b/pcee2-libretro/tests/wgl_frontend_share.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..01ad49dae194758f197d264e68e8f2659933234e
+--- /dev/null
++++ b/pcee2-libretro/tests/wgl_frontend_share.cpp
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: GPL-3.0+
++
++// Run with a current desktop GL context on the calling thread. Keep it
++// bound while waiting for the GS, as happens during a synchronous state load.
++#include "GS/Renderers/OpenGL/GLLibretro.h"
++#include "common/Error.h"
++
++#include <thread>
++
++bool TestWGLFrontendShare(Error* error)
++{
++	constexpr GLContext::Version versions[] = {{GLContext::Profile::Core, 3, 3}};
++	for (int reset = 0; reset < 2; ++reset)
++	{
++		if (!GLLibretro::CaptureFrontendContext(error))
++			return false;
++
++		bool shared = false;
++		std::thread gs([&]() {
++			auto context = GLLibretro::CreateSharedContext(WindowInfo{}, versions, error);
++			shared = context && context->IsCurrent();
++		});
++		gs.join();
++		if (!shared)
++		{
++			GLLibretro::ReleaseFrontendContext();
++			return false;
++		}
++	}
++
++	GLLibretro::ReleaseFrontendContext();
++	GLLibretro::Shutdown();
++	return !GLLibretro::HasFrontendContext();
++}
