@@ -1,5 +1,5 @@
-//! Plan the read-only texture files beside a game. We keep archives intact
-//! when the core can read them directly.
+//! Plan read-only texture files for one game. Keep archives intact where
+//! we can use them directly.
 
 use std::{
     collections::HashSet,
@@ -14,17 +14,30 @@ use zip::ZipArchive;
 use super::{extension_of, ContentFile, FileRole, Staging};
 use crate::discs::{self, DiscRead};
 
+mod loose;
+
 /// Select the naming, image formats and placement supported by a core.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TextureAdapter {
     Pcee2,
+    Flycast,
+    GlideN64,
+}
+
+/// Root directory for the paths returned in a texture plan.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TextureLocation {
+    /// Beside the entry point of the game.
+    Content,
+    /// Relative to the system directory for this game.
+    System,
 }
 
 /// A pack ready for the usual content staging step.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug, Default, Eq, PartialEq)]
 pub struct TexturePack {
-    /// Destinations relative to the parent folder of the game's entry point.
+    /// Destinations relative to the directory in [`TextureAdapter::location`].
     pub files: Vec<ContentFile>,
     /// Bytes to ship, including archive headers and any compression.
     pub bytes: u64,
@@ -33,11 +46,42 @@ pub struct TexturePack {
 }
 
 impl TextureAdapter {
+    /// Where to stage the files returned by [`Self::inspect`].
+    pub fn location(self) -> TextureLocation {
+        match self {
+            Self::Pcee2 => TextureLocation::Content,
+            Self::Flycast | Self::GlideN64 => TextureLocation::System,
+        }
+    }
+
+    /// Core options to apply only while the author has selected a pack.
+    pub fn options(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Pcee2 => &[("pcsx2_texture_replacements", "content")],
+            Self::Flycast => &[("reicast_custom_textures", "enabled")],
+            Self::GlideN64 => &[
+                ("mupen64plus-rdp-plugin", "gliden64"),
+                ("mupen64plus-txHiresEnable", "True"),
+                ("mupen64plus-txHiresFullAlphaChannel", "True"),
+                // We can change packs between exports of the same game.
+                // Reusing a disk cache by game name would hide the new images.
+                ("mupen64plus-EnableTextureCache", "False"),
+            ],
+        }
+    }
+
+    /// Whether an author can select a ZIP directly instead of a folder.
+    pub fn accepts_zip(self) -> bool {
+        matches!(self, Self::Pcee2)
+    }
+
     /// Check an author's selection without unpacking it or changing any files.
     /// We read archive directories and image headers, without decoding pixels.
     pub fn inspect(self, game: &Path, pack: &Path) -> Result<TexturePack, String> {
         match self {
             Self::Pcee2 => Pcee2Pack::for_game(game)?.inspect(pack),
+            Self::Flycast => loose::flycast(game, pack),
+            Self::GlideN64 => loose::glide_n64(game, pack),
         }
     }
 }
@@ -45,8 +89,7 @@ impl TextureAdapter {
 struct Pcee2Pack {
     serial: String,
     names: HashSet<String>,
-    files: Vec<ContentFile>,
-    bytes: u64,
+    pack: TexturePack,
 }
 
 impl Pcee2Pack {
@@ -80,8 +123,7 @@ impl Pcee2Pack {
         Ok(Self {
             serial: format!("{}-{}", &key[..4], &key[4..]),
             names: HashSet::new(),
-            files: Vec::new(),
-            bytes: 0,
+            pack: TexturePack::default(),
         })
     }
 
@@ -108,6 +150,7 @@ impl Pcee2Pack {
         // multiple ZIPs inside replacements. Number these in path order
         // so equally named archives in different folders stay distinct.
         let mut archives: Vec<_> = self
+            .pack
             .files
             .iter_mut()
             .filter(|f| extension_of(&f.relative) == "zip")
@@ -121,12 +164,9 @@ impl Pcee2Pack {
                     .join(format!("pack-{index}.zip"));
             }
         }
-        self.files.sort_by(|a, b| a.relative.cmp(&b.relative));
-        Ok(TexturePack {
-            files: self.files,
-            bytes: self.bytes,
-            count: self.names.len(),
-        })
+        self.pack.count = self.names.len();
+        self.pack.sort();
+        Ok(self.pack)
     }
 
     fn check_serial(&self, path: &Path) -> Result<(), String> {
@@ -154,38 +194,26 @@ impl Pcee2Pack {
     }
 
     fn folder(&mut self, root: &Path) -> Result<(), String> {
-        let mut pending = vec![root.to_path_buf()];
-        while let Some(dir) = pending.pop() {
-            let entries = fs::read_dir(&dir).map_err(|_| unreadable(&dir))?;
-            for entry in entries {
-                let path = entry.map_err(|_| unreadable(&dir))?.path();
-                let info = metadata(&path)?;
-                if info.is_dir() {
-                    pending.push(path);
-                    continue;
-                }
-                if !info.is_file() {
-                    return Err(unreadable(&path));
-                }
-                let relative = path.strip_prefix(root).map_err(|_| unreadable(&path))?;
-                if extension_of(&path) == "zip" {
-                    self.check_path(relative)?;
-                    self.add_zip(&path, info.len())?;
-                } else if let Some(name) = replacement(&path) {
-                    self.check_path(relative)?;
-                    let image = File::open(&path).map_err(|_| unreadable(&path))?;
-                    self.add_image(name, image, info.len())?;
-                    // In PCSX2 only the filename identifies the texture.
-                    // Omit wrapper folders specific to the source platform.
-                    let destination = Path::new("textures")
-                        .join(&self.serial)
-                        .join("replacements")
-                        .join(name);
-                    self.include(&path, destination, info.len())?;
-                }
+        visit_files(root, |path, size| {
+            let relative = path.strip_prefix(root).map_err(|_| unreadable(path))?;
+            if extension_of(path) == "zip" {
+                self.check_path(relative)?;
+                self.add_zip(path, size)?;
+            } else if let Some(name) = replacement(path) {
+                self.check_path(relative)?;
+                let image = File::open(path).map_err(|_| unreadable(path))?;
+                self.add_image(name, image, size)?;
+                // In PCSX2 only the filename identifies the texture.
+                // Omit wrapper folders specific to the source platform.
+                let destination = Path::new("textures")
+                    .join(&self.serial)
+                    .join("replacements")
+                    .join(name);
+                self.pack.include(path, destination, size)?;
             }
-        }
-        Ok(())
+
+            Ok(())
+        })
     }
 
     fn add_zip(&mut self, path: &Path, bytes: u64) -> Result<(), String> {
@@ -224,7 +252,7 @@ impl Pcee2Pack {
             return Err("No PlayStation 2 textures found inside the ZIP. Choose a pack with PNG or DDS replacements.".into());
         }
         let destination = Path::new("textures").join(format!("{}.zip", self.serial));
-        self.include(path, destination, bytes)
+        self.pack.include(path, destination, bytes)
     }
 
     fn add_image(&mut self, name: &str, reader: impl Read, size: u64) -> Result<(), String> {
@@ -240,6 +268,12 @@ impl Pcee2Pack {
             ));
         }
         Ok(())
+    }
+}
+
+impl TexturePack {
+    fn sort(&mut self) {
+        self.files.sort_by(|a, b| a.relative.cmp(&b.relative));
     }
 
     fn include(&mut self, source: &Path, relative: PathBuf, bytes: u64) -> Result<(), String> {
@@ -393,4 +427,28 @@ fn dds_fits(header: &[u8; 128], mut reader: impl Read, size: u64) -> bool {
         width.div_ceil(block) * bytes
     };
     pitch >= bytes && offset + pitch * height.div_ceil(block) <= size
+}
+
+fn visit_files(
+    root: &Path,
+    mut visit: impl FnMut(&Path, u64) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let entries = fs::read_dir(&dir).map_err(|_| unreadable(&dir))?;
+        for entry in entries {
+            let path = entry.map_err(|_| unreadable(&dir))?.path();
+            let info = metadata(&path)?;
+            if info.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            if !info.is_file() {
+                return Err(unreadable(&path));
+            }
+
+            visit(&path, info.len())?;
+        }
+    }
+    Ok(())
 }

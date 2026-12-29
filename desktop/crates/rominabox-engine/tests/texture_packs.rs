@@ -246,3 +246,141 @@ fn textures_reject_an_incomplete_or_unsupported_dds_image() {
         assert!(error.contains("abc-00000001.dds"), "{error}");
     }
 }
+
+fn dreamcast(root: &Path) -> PathBuf {
+    let image = root.join("game.gdi");
+    fs::write(&image, b"3\n1 0 4 2352 first.bin 0\n2 450 0 2352 audio.raw 0\n3 45000 4 2352 \"disc data.bin\" 0\n").unwrap();
+    fs::write(root.join("first.bin"), [1; 40]).unwrap();
+    fs::write(root.join("audio.raw"), [2; 40]).unwrap();
+    let mut sectors = [0; 128];
+    sectors[..15].copy_from_slice(b"SEGA SEGAKATANA");
+    sectors[64..74].copy_from_slice(b"T-1234 M  ");
+    fs::write(root.join("disc data.bin"), sectors).unwrap();
+    image
+}
+
+#[test]
+fn textures_for_flycast_keep_product_punctuation_and_normalize_texture_hashes() {
+    use rominabox_engine::content::textures::TextureLocation;
+    let root = Scratch::dir("textures-dreamcast");
+    let game = dreamcast(&root);
+    let pack = root.join("HD");
+    let nested = pack.join("textures/T-1234_M/Interface");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("00ABC123.PNG"), png()).unwrap();
+    image::RgbImage::new(4, 4)
+        .save(pack.join("44.jpeg"))
+        .unwrap();
+    fs::write(pack.join("screenshot.png"), png()).unwrap();
+    fs::write(pack.join("ABCDEF01.dds"), dds()).unwrap();
+    let adapter: TextureAdapter = serde_json::from_str("\"flycast\"").unwrap();
+    assert_eq!(adapter.location(), TextureLocation::System);
+    assert!(!adapter.accepts_zip());
+    assert_eq!(TextureAdapter::Pcee2.location(), TextureLocation::Content);
+    assert!(TextureAdapter::Pcee2.accepts_zip());
+    let plan = adapter.inspect(&game, &pack).unwrap();
+    assert_eq!(plan.count, 2);
+    assert_eq!(plan.files.len(), 2);
+    assert_eq!(
+        plan.bytes,
+        png().len() as u64 + fs::metadata(pack.join("44.jpeg")).unwrap().len()
+    );
+    assert_eq!(
+        plan.files[0].relative,
+        Path::new("dc/textures/T-1234_M/44.jpeg")
+    );
+    assert_eq!(
+        plan.files[1].relative,
+        Path::new("dc/textures/T-1234_M/abc123.png")
+    );
+    fs::write(pack.join("abc123.png"), png()).unwrap();
+    assert!(adapter
+        .inspect(&game, &pack)
+        .unwrap_err()
+        .contains("more than one"));
+}
+
+fn cartridge(root: &Path, title: &str, order: usize) -> PathBuf {
+    let game = root.join(match order {
+        1 => "game.z64",
+        2 => "game.v64",
+        _ => "game.n64",
+    });
+    let mut data = [b' '; 64];
+    data[..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+    data[32..32 + title.len()].copy_from_slice(title.as_bytes());
+    for block in data.chunks_exact_mut(order) {
+        block.reverse();
+    }
+    fs::write(&game, data).unwrap();
+    game
+}
+
+#[test]
+fn textures_for_gliden64_use_the_internal_title_in_all_three_cartridge_formats() {
+    use rominabox_engine::content::textures::TextureLocation;
+    let root = Scratch::dir("textures-n64");
+    let pack = root.join("Rice");
+    let nested = pack.join("UI");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("MY-GAME#12a4bcde#0#2_all.png"), png()).unwrap();
+    fs::write(nested.join("my-game#12345678#2#0#$_cibyrgba.png"), png()).unwrap();
+    fs::write(nested.join("OTHER#98765432#0#2_all.png"), png()).unwrap();
+    fs::write(nested.join("MY-GAME#123#0#2_all.png"), png()).unwrap();
+    fs::write(nested.join("MY-GAME_HIRESTEXTURES.htc"), b"unrelated").unwrap();
+    let adapter: TextureAdapter = serde_json::from_str("\"glideN64\"").unwrap();
+    assert_eq!(adapter.location(), TextureLocation::System);
+    let destination = Path::new("Mupen64plus/hires_texture/MY-GAME");
+    for order in [1, 2, 4] {
+        let game = cartridge(&root, "MY:GAME", order);
+        let plan = adapter.inspect(&game, &pack).unwrap();
+        assert_eq!(plan.count, 2);
+        assert_eq!(
+            plan.files[0].relative,
+            destination.join("MY-GAME#12345678#2#0#$_ciByRGBA.png")
+        );
+        assert_eq!(
+            plan.files[1].relative,
+            destination.join("MY-GAME#12A4BCDE#0#2_all.png")
+        );
+    }
+}
+
+#[test]
+fn textures_for_gliden64_require_matching_colour_files_for_alpha_masks() {
+    let root = Scratch::dir("textures-rice");
+    let game = cartridge(&root, "GAME TITLE", 1);
+    let pack = root.join("Rice");
+    fs::create_dir(&pack).unwrap();
+    fs::write(pack.join("GAME TITLE#11223344#2#0_a.png"), png()).unwrap();
+    let adapter = TextureAdapter::GlideN64;
+    assert!(adapter
+        .inspect(&game, &pack)
+        .unwrap_err()
+        .contains("colour"));
+    image::RgbImage::new(8, 8)
+        .save(pack.join("GAME TITLE#11223344#2#0_rgb.bmp"))
+        .unwrap();
+    assert_eq!(adapter.inspect(&game, &pack).unwrap().files.len(), 2);
+}
+
+#[test]
+fn textures_reject_nonportable_ids_and_archives_for_loose_only_cores() {
+    let root = Scratch::dir("textures-unpack");
+    let zip = root.join("pack.zip");
+    archive(&zip, &[("12345678.png", &png())]);
+    assert!(TextureAdapter::Flycast
+        .inspect(&dreamcast(&root), &zip)
+        .unwrap_err()
+        .contains("unpacked"));
+    let unsafe_game = cartridge(&root, "..\\BAD", 1);
+    assert!(TextureAdapter::GlideN64
+        .inspect(&unsafe_game, &root)
+        .unwrap_err()
+        .contains("identify"));
+    let game = cartridge(&root, "OTHER", 1);
+    assert!(TextureAdapter::GlideN64
+        .inspect(&game, &root)
+        .unwrap_err()
+        .contains("No matching"));
+}
