@@ -119,12 +119,6 @@ export function SettingsImport({ options }: { options: Options }) {
   const installed = value.imported;
   const count = installed ? Object.keys(installed.values).length : 0;
   const disabled = busy || checking;
-  const unchanged =
-    !!pending &&
-    Object.keys(pending.imported.values).length === count &&
-    pending.applied.every(
-      ({ key }) => pending.imported.values[key] === installed?.values[key],
-    );
 
   function remove(key: string) {
     if (!installed) return;
@@ -161,7 +155,13 @@ export function SettingsImport({ options }: { options: Options }) {
         source,
         edits: kind === "text" ? (text ?? "") : undefined,
       });
-      if (token === serial.current) setPending(result);
+      if (token !== serial.current) return;
+      // Keep every imported value for export, but show only the changes
+      // since the last import in the preview.
+      const applied = result.applied.filter(
+        ({ key }) => result.imported.values[key] !== installed?.values[key],
+      );
+      setPending({ ...result, applied });
     } catch (reason) {
       if (token === serial.current) fail(reason);
     } finally {
@@ -181,9 +181,9 @@ export function SettingsImport({ options }: { options: Options }) {
             <div role="status">
               <strong>Review settings</strong>
               {report && <p>{report}</p>}
-              {!pending.applied.length ? (
+              {!pending.applied.length && !count ? (
                 <p>No compatible settings found.</p>
-              ) : unchanged ? (
+              ) : !pending.applied.length ? (
                 <p>No changes to your imported settings.</p>
               ) : (
                 <p>These settings take priority over your choices above.</p>
@@ -191,7 +191,7 @@ export function SettingsImport({ options }: { options: Options }) {
             </div>
             <SettingsList review={pending} />
             <div className="settings-actions">
-              {!!pending.applied.length && !unchanged && (
+              {!!pending.applied.length && (
                 <button
                   type="button"
                   className="secondary"
