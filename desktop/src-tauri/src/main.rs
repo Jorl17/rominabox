@@ -20,6 +20,15 @@ use tauri::{Emitter, Manager};
 
 mod updates;
 
+#[tauri::command]
+async fn enhancements(
+    request: rominabox_engine::enhancements::Query,
+) -> Result<rominabox_engine::enhancements::Available, String> {
+    tauri::async_runtime::spawn_blocking(move || request.check())
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[derive(Default)]
 struct ExportControl(Mutex<Option<Arc<AtomicBool>>>);
 static PREVIEW_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -596,6 +605,7 @@ fn main() {
             open_bug_report,
             intel_macs_default,
             assess_firmware,
+            enhancements,
             recommended_filters,
             check_hotkeys,
             hotkey_defaults,

@@ -18,6 +18,7 @@ fn the_same_cartridge_can_travel_inside_the_program_or_beside_it() {
     request.game.target = ExportTarget::Windows;
     let cancelled = AtomicBool::new(false);
     let embedded = export_game(&request, &cancelled, |_| {}).unwrap();
+    assert!(embedded.supporting_folder.is_none());
     let before = root.join("embedded");
     unpack(&embedded.app_path, &before);
     assert_eq!(
@@ -29,6 +30,10 @@ fn the_same_cartridge_can_travel_inside_the_program_or_beside_it() {
     request.game.windows_content.layout = ContentLayout::Folder;
     request.replace = true;
     let external = export_game(&request, &cancelled, |_| {}).unwrap();
+    assert_eq!(
+        external.supporting_folder.as_deref(),
+        Some("Hotkey Isolation Data")
+    );
     let data = request.output_dir.join("Hotkey Isolation Data");
     assert_eq!(fs::read(data.join("sonic.bin")).unwrap(), b"RIBtest");
     assert_eq!(embedded.content_bytes, external.content_bytes);
@@ -101,6 +106,20 @@ fn export_disc_with_a_pack_and_per_game_choices() {
     image::RgbaImage::new(8, 8)
         .save(pack.join("aabbccdd-00001111.png"))
         .unwrap();
+    let query: rominabox_engine::enhancements::Query = serde_json::from_value(serde_json::json!({
+        "system":"ps2", "target":"windows", "bothPlatforms":true, "intelMacs":true,
+        "pack":{"rom":game.rom,"path":pack},
+    }))
+    .unwrap();
+    let choices = serde_json::to_value(query.check().unwrap()).unwrap();
+    assert_eq!(choices["textures"]["images"], 1);
+    assert_eq!(choices["textures"]["acceptsZip"], true);
+    assert_eq!(choices["intelMacsAvailable"], false);
+    assert!(choices["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["key"] == "resolution" && c["choices"][5][0] == "6"));
     game.enhancements.texture_pack = Some(pack);
     game.enhancements
         .choices

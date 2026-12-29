@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod discovery;
+pub use discovery::{Available, Query};
 mod pcee2;
 pub(crate) use pcee2::ps2_bios;
 
@@ -188,8 +190,8 @@ impl Profile {
             applied.ini.push_str(&format!("[{section}]\n{lines}\n"));
         }
         if let Some(adapter) = self.textures.filter(|_| selection.texture_pack.is_some()) {
-            match adapter {
-                TextureAdapter::Pcee2 => applied.set("pcsx2_texture_replacements", "content"),
+            for &(name, value) in adapter.options() {
+                applied.set(name, value);
             }
         }
         Ok(applied)

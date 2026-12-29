@@ -35,6 +35,7 @@ pub fn export_for_both<F: FnMut(ExportProgress)>(
     let (mut runtime_bytes, mut content_bytes) = (0, 0);
     // We give each game a share of the progress, and the rest to the zip.
     let share = 0.47;
+    let mut supporting_folder = None;
     for (index, (platform, folder)) in PLATFORMS.into_iter().enumerate() {
         let mut game = request.clone();
         game.runtime_kit = kit_for(&platform).map_err(|message| ExportError::new(ErrorStage::Refused, message))?;
@@ -54,6 +55,7 @@ pub fn export_for_both<F: FnMut(ExportProgress)>(
         })?;
         runtime_bytes += made.runtime_bytes;
         content_bytes = made.content_bytes;
+        supporting_folder = supporting_folder.or(made.supporting_folder);
     }
     emit(&mut progress, ExportStage::Complete, 2.0 * share, "Zipping the Mac and Windows games");
     let zip = staging.path().join(&name);
@@ -64,6 +66,7 @@ pub fn export_for_both<F: FnMut(ExportProgress)>(
     staging.cleanup()?;
     emit(&mut progress, ExportStage::Complete, 1.0, "Export complete");
     Ok(ExportResult {
+        supporting_folder,
         app_path: destination,
         installed_bytes,
         runtime_bytes,

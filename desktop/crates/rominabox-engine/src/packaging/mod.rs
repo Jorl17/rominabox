@@ -282,6 +282,9 @@ pub struct ExportProgress {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportResult {
+    /// The folder beside the Windows executable, including inside a combined ZIP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supporting_folder: Option<String>,
     pub app_path: PathBuf,
     pub installed_bytes: u64,
     pub runtime_bytes: u64,
@@ -710,6 +713,8 @@ where
     staging.cleanup()?;
     emit(progress, ExportStage::Complete, 1.0, "Export complete");
     Ok(ExportResult {
+        supporting_folder: packager.supporting_folder().and_then(Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned()),
         app_path: final_output,
         installed_bytes,
         runtime_bytes,
