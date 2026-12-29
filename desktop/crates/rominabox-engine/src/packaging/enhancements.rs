@@ -123,10 +123,7 @@ pub(super) fn stage(
         if let Some(plan) = Conversion::plan(&content, &profile.conversion)? {
             let staged = app_files::tree_size(app)?;
             let available = allowance(windows_pack::PROGRAM_LIMIT, staged);
-            let source = fs::metadata(&request.game.rom)
-                .map_err(|e| ExportError::io(ErrorStage::Stage, &request.game.rom, e))?
-                .len();
-            if source > available && available > 0 {
+            if needs_conversion(&request.game.rom, available)? {
                 if let Some(tool) = converter() {
                     if plan.estimated_bytes()? <= available {
                         let converted = plan.convert(
@@ -156,4 +153,39 @@ pub(super) fn stage(
         app_files::copy_content_file(file, root)?;
     }
     Ok(content)
+}
+
+fn needs_conversion(entry: &Path, available: u64) -> Result<bool, ExportError> {
+    let bytes = fs::metadata(entry)
+        .map_err(|e| ExportError::io(ErrorStage::Stage, entry, e))?
+        .len();
+    Ok(bytes > available && available > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content::{collect_for, conversion::DiscFormat};
+
+    #[test]
+    fn count_the_track_even_when_the_sheet_is_tiny() {
+        let root = rominabox_scratch::Scratch::dir("rominabox-track-space");
+        let cue = root.join("Disc.cue");
+        fs::write(
+            &cue,
+            b"FILE \"Track.bin\" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n",
+        )
+        .unwrap();
+        fs::write(root.join("Track.bin"), vec![0; 2352 * 400]).unwrap();
+        let content = collect_for(&cue, Some("ps1")).unwrap();
+        let plan = Conversion::plan(&content, &[DiscFormat::CdCue])
+            .unwrap()
+            .unwrap();
+        let space = 500_000;
+        assert!(plan.estimated_bytes().unwrap() < space);
+        assert!(
+            needs_conversion(&cue, space).unwrap(),
+            "the track exceeds available space"
+        );
+    }
 }
