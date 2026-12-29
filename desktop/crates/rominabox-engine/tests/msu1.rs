@@ -99,10 +99,26 @@ fn keep_the_sdk_data_file_only_when_it_is_clear_which_game_it_belongs_to() {
     assert_eq!(files_for(&game, None).unwrap().names(), ["Flight.sfc"]);
 }
 
-fn write_pack(path: &Path) {
+#[test]
+fn keep_packed_audio_when_the_data_file_is_loose() {
+    let dir = Scratch::dir("rominabox-msu1-mixed");
+    let game = dir.join("Flight.smc");
+    fs::write(&game, b"cartridge").unwrap();
+    write_pack(&game.with_extension("msu1"), false);
+    assert_eq!(files_for(&game, None).unwrap().names(), ["Flight.smc"]);
+    fs::write(game.with_extension("msu"), []).unwrap();
+    assert_eq!(
+        files_for(&game, None).unwrap().names(),
+        ["Flight.smc", "Flight.msu", "Flight.msu1"]
+    );
+}
+
+fn write_pack(path: &Path, with_data: bool) {
     let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
-    zip.start_file("Music.msu", zip::write::SimpleFileOptions::default())
-        .unwrap();
+    if with_data {
+        zip.start_file("Music.msu", zip::write::SimpleFileOptions::default())
+            .unwrap();
+    }
     zip.start_file("Music-1.pcm", zip::write::SimpleFileOptions::default())
         .unwrap();
     zip.write_all(TRACK).unwrap();
@@ -114,7 +130,7 @@ fn save_a_pack_and_loose_overrides_with_the_project_and_export_them_beside_the_c
     let root = Scratch::dir("rominabox-msu1-project");
     let rom = root.join("Flight.sfc");
     fs::write(&rom, b"cartridge").unwrap();
-    write_pack(&root.join("Flight.msu1"));
+    write_pack(&root.join("Flight.msu1"), true);
     fs::write(root.join("Flight-1.pcm"), TRACK).unwrap();
     fs::write(root.join("Flight-2.pcm"), TRACK).unwrap();
     let mut settings = Game::new(rom, "Flight", "snes", ExportTarget::Macos);
