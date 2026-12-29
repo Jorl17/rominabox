@@ -221,6 +221,9 @@ pub fn profile(core: &Core, target: Target) -> Profile {
     if core.artifact_for(target).is_none() {
         return p;
     }
+    if core.supports("chd") && core.supports("cue") {
+        p.conversion.push(DiscFormat::CdCue);
+    }
     match core.component.as_str() {
         "pcee2" => return pcee2::profile(target),
         "flycast" => {
