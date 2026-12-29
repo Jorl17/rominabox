@@ -78,6 +78,8 @@ vi.mock("./bridge", async (importOriginal) => {
       return actual.inspectGame(path, online, systemOverride, files);
     },
     hotkeyDefaults: (system: string) => hotkeyDefaultsWithCli(system),
+    enhancements: async (request: import("./bridge").OptionQuery) =>
+      cliResult<import("./bridge").Available>("enhancements", request),
     recommendedFilters: (system: string, catalogName?: string) =>
       Promise.resolve(recommendedFiltersWithCli(system, catalogName)),
     assessFirmware: (system: string, files: string[]) => {

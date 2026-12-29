@@ -34,12 +34,19 @@ import { StartupOptions } from "./StartupOptions";
 import { VideoOptions } from "./VideoOptions";
 import { MoreBelow } from "./MoreBelow";
 import { filesThatTravel } from "./travelingFiles";
-import { ExportChoices, exportProduct, type Platform } from "./ExportChoices";
+import { ExportChoices, type Platform } from "./ExportChoices";
 import { FirmwarePicker } from "./FirmwarePicker";
 import { BackgroundPicker } from "./BackgroundPicker";
 import { AdvancedOptions } from "./AdvancedOptions";
 import { NO_SHADERS, PictureFilters, addCustomShader } from "./PictureFilters";
-import largeIcon from "../src-tauri/icons/icon-large.png";
+import { gameDefaults, projectOptions, useGameOptions } from "./GameOptions";
+import {
+  PackagingProgress,
+  ExportComplete,
+  ExportDetails,
+  ExportSummary,
+  IconArt,
+} from "./ExportDetails";
 import "./style.css";
 
 const steps = ["Game", "Details", "Menu", "Export"];
@@ -68,14 +75,11 @@ const defaults = {
   system: "",
   menuEntries: null as string[] | null,
   files: { leftOut: [], added: [] } as bridge.GameFiles,
+  ...gameDefaults,
   ...declaredDraft,
 };
 export type Draft = typeof defaults;
 
-/** The ROM-in-a-Box icon, for a game until the author chooses an icon. */
-function IconArt() {
-  return <img className="icon-art" src={largeIcon} alt="" />;
-}
 export function App() {
   const [step, setStep] = useState(0);
   const [host, setHost] = useState<bridge.ExportTarget | null>(null);
@@ -141,9 +145,24 @@ export function App() {
     imageURLs.current.push(url);
     return url;
   }
+  const options = useGameOptions(
+    draft.system,
+    exportTarget,
+    platform === "both",
+    draft.intelMacs,
+    selection?.path ?? "",
+    draft.enhancements,
+    (value) => {
+      update("enhancements", value);
+      setError("");
+    },
+    fail,
+  );
   function update<K extends keyof Draft>(key: K, value: Draft[K]) {
-    if (key === "system" && value !== draft.system)
+    if (key === "system" && value !== draft.system) {
       setControls(emptyControls());
+      update("enhancements", gameDefaults.enhancements);
+    }
     setDraft((current) => ({ ...current, [key]: value }));
   }
   async function chooseSystem(system: string) {
@@ -409,7 +428,9 @@ export function App() {
   function exportRequest(): bridge.ExportRequest {
     return {
       // Every setting of the draft, as desktop/defaults.json declares them.
-      ...draft,
+      ...projectOptions(draft),
+      intelMacs:
+        draft.intelMacs && options.available?.intelMacsAvailable !== false,
       rom: selection!.path,
       title: draft.title.trim(),
       icon: icon?.path || null,
@@ -553,6 +574,7 @@ export function App() {
     }
     if (target === "icon" || target === "background")
       loadPicture(target, paths[0]).catch(fail);
+    else if (target === "texture") void options.add(paths[0]);
     else if (target === "shader")
       addCustomShader(paths[0], setShaders).catch(fail);
     else if (step === 0)
@@ -782,9 +804,6 @@ export function App() {
       : step === 1
         ? !!info && validDetails && !firmwareBlocked
         : !firmwareBlocked;
-  const progressPercent = Math.round(
-    Math.max(0, Math.min(1, progress?.fraction || 0)) * 100,
-  );
   // What we do with the files of the game on the details step.
   const filesProps = {
     entry: selection?.path ?? "",
@@ -1247,7 +1266,11 @@ export function App() {
                   clearError={() => setError("")}
                 />
               </VideoOptions>
-              <AdvancedOptions settings={draft} update={update} />
+              <AdvancedOptions
+                settings={draft}
+                update={update}
+                options={options}
+              />
             </>
           ) : (
             <>
@@ -1258,53 +1281,17 @@ export function App() {
                     ? "Building your game…"
                     : "Export your game"}
               </h1>
-              <div className="export-summary">
-                <div className="summary-icon">
-                  {icon ? <img src={icon.url} alt="" /> : <IconArt />}
-                </div>
-                <div>
-                  <h2>{draft.title}</h2>
-                  <p>{systemName}</p>
-                  <span className="export-format">
-                    {exportProduct(platform ?? host)}
-                  </span>
-                </div>
-                {result && <Check className="complete-mark" size={38} />}
-              </div>
+              <ExportSummary
+                icon={icon?.url}
+                title={draft.title}
+                systemName={systemName}
+                platform={platform ?? host}
+                complete={!!result}
+              />
               {busy === "export" ? (
-                <div className="export-progress" role="status">
-                  <div>
-                    <span>{progress?.message}</span>
-                    <b>{progressPercent}%</b>
-                  </div>
-                  <progress
-                    max={1}
-                    value={progress?.fraction || 0}
-                    aria-label="Packaging progress"
-                  />
-                  <button
-                    className="text-button"
-                    onClick={() => bridge.cancelExport().catch(fail)}
-                  >
-                    Cancel
-                  </button>
-                </div>
+                <PackagingProgress progress={progress} fail={fail} />
               ) : result ? (
-                <div className="result">
-                  <dl>
-                    <div>
-                      <dt>App</dt>
-                      <dd>{formatBytes(result.installedBytes)}</dd>
-                    </div>
-                  </dl>
-                  <button
-                    className="secondary"
-                    onClick={() => bridge.reveal(result.appPath).catch(fail)}
-                  >
-                    <FolderOpen size={18} />
-                    Show app
-                  </button>
-                </div>
+                <ExportComplete result={result} fail={fail} />
               ) : (
                 <>
                   <ExportChoices
@@ -1313,9 +1300,16 @@ export function App() {
                     onTarget={setPlatform}
                     destination={destination}
                     onDestination={setDestination}
+                    intelAvailable={options.available?.intelMacsAvailable}
                     intelMacs={draft.intelMacs}
                     onIntelMacs={(value) => update("intelMacs", value)}
                     fail={fail}
+                  />
+                  <ExportDetails
+                    options={options}
+                    windows={platform === "both" || exportTarget === "windows"}
+                    value={draft.windowsContent}
+                    change={(value) => update("windowsContent", value)}
                   />
                   {!bridge.native && (
                     <p className="note">
@@ -1371,7 +1365,7 @@ export function App() {
           {step < 3 ? (
             <button
               className="primary"
-              disabled={!canNext || !!busy}
+              disabled={!canNext || !!busy || options.checking}
               onClick={() => (step === 0 ? identify() : setStep(step + 1))}
             >
               Next
@@ -1399,7 +1393,12 @@ export function App() {
             <button
               className="primary"
               disabled={
-                !!busy || !bridge.native || !destination || firmwareBlocked
+                !!busy ||
+                !!options.conflict ||
+                options.checking ||
+                !bridge.native ||
+                !destination ||
+                firmwareBlocked
               }
               onClick={() =>
                 askFirst(exportRequest(), setAsking, packageGame).catch(fail)

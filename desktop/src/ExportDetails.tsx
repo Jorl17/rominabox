@@ -1,0 +1,171 @@
+import { exportProduct, type Platform } from "./ExportChoices";
+import { Check, ChevronRight, FolderOpen } from "lucide-react";
+import { Help, Checkbox } from "./Help";
+import * as bridge from "./bridge";
+import { formatBytes } from "./inspection";
+import type { Options } from "./GameOptions";
+
+export function ExportDetails({
+  windows,
+  value,
+  change,
+  options,
+}: {
+  windows: boolean;
+  value: bridge.WindowsContent;
+  change: (next: bridge.WindowsContent) => void;
+  options: Options;
+}) {
+  return (
+    <>
+      {options.conflict && (
+        <p role="alert">
+          Some game options aren’t available for this computer. Change the
+          computer above or{" "}
+          <button className="text-button" onClick={options.clearUnsupported}>
+            reset unavailable options
+          </button>
+          .
+        </p>
+      )}
+      {windows && (
+        <details className="advanced game-options">
+          <summary>
+            <ChevronRight size={16} />
+            Advanced
+          </summary>
+          <Checkbox
+            label="Always use a Data folder"
+            checked={value.layout === "folder"}
+            onChange={(checked) =>
+              change({ ...value, layout: checked ? "folder" : "automatic" })
+            }
+            help="Normally the Windows app is a single file. Large games get a separate folder automatically. Turn this on to use a folder even for small games."
+          />
+          <div className="labeled-choice">
+            <div>
+              <label htmlFor="folder-install">If there’s a Data folder</label>{" "}
+              <Help label="About installing game files">
+                Installing moves the game files to a fixed place on this PC so
+                the player can move the app on its own. If the files stay beside
+                the app, move them together.
+              </Help>
+            </div>
+            <select
+              id="folder-install"
+              value={value.installation}
+              onChange={(event) =>
+                change({
+                  ...value,
+                  installation: event.target
+                    .value as bridge.WindowsContent["installation"],
+                })
+              }
+            >
+              <option value="prompt">Ask once</option>
+              <option value="automatic">Install automatically</option>
+              <option value="off">Keep beside the app</option>
+            </select>
+          </div>
+        </details>
+      )}
+    </>
+  );
+}
+
+export function ExportComplete({
+  result,
+  fail,
+}: {
+  result: bridge.ExportResult;
+  fail: (reason: unknown) => void;
+}) {
+  return (
+    <>
+      <div className="result">
+        <dl>
+          <div>
+            <dt>{result.supportingFolder ? "Game" : "App"}</dt>
+            <dd>{formatBytes(result.installedBytes)}</dd>
+          </div>
+        </dl>
+        <button
+          className="secondary"
+          onClick={() => bridge.reveal(result.appPath).catch(fail)}
+        >
+          <FolderOpen size={18} />
+          Show app
+        </button>
+      </div>
+      {result.supportingFolder && (
+        <p className="note">
+          Keep the <strong>{result.supportingFolder}</strong> folder beside the
+          Windows app when you move or share it.
+        </p>
+      )}
+    </>
+  );
+}
+
+import largeIcon from "../src-tauri/icons/icon-large.png";
+/** The ROM-in-a-Box icon, for a game until the author chooses an icon. */
+export function IconArt() {
+  return <img className="icon-art" src={largeIcon} alt="" />;
+}
+export function ExportSummary({
+  icon,
+  title,
+  systemName,
+  platform,
+  complete,
+}: {
+  icon?: string;
+  title: string;
+  systemName: string;
+  platform: Platform | null;
+  complete: boolean;
+}) {
+  return (
+    <div className="export-summary">
+      <div className="summary-icon">
+        {icon ? <img src={icon} alt="" /> : <IconArt />}
+      </div>
+      <div>
+        <h2>{title}</h2>
+        <p>{systemName}</p>
+        <span className="export-format">{exportProduct(platform)}</span>
+      </div>
+      {complete && <Check className="complete-mark" size={38} />}
+    </div>
+  );
+}
+export function PackagingProgress({
+  progress,
+  fail,
+}: {
+  progress: bridge.ExportProgress | null;
+  fail: (reason: unknown) => void;
+}) {
+  const progressPercent = Math.round(
+    Math.max(0, Math.min(1, progress?.fraction || 0)) * 100,
+  );
+  return (
+    <div className="export-progress" role="status">
+      <div>
+        <span>{progress?.message}</span>
+        <b>{progressPercent}%</b>
+      </div>
+      <progress
+        max={1}
+        value={progress?.fraction || 0}
+        aria-label="Packaging progress"
+      />
+      <button
+        className="text-button"
+        onClick={() => bridge.cancelExport().catch(fail)}
+      >
+        Cancel
+      </button>
+    </div>
+  );
+}

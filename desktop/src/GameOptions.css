@@ -1,0 +1,26 @@
+.game-options .labeled-choice {
+  display: grid;
+  grid-template-columns: minmax(180px, 280px) minmax(160px, 240px);
+  align-items: center;
+  gap: 12px;
+  margin: 10px 0;
+}
+.game-options .labeled-choice select {
+  width: 100%;
+}
+.texture-pack {
+  display: grid;
+  gap: 10px;
+  padding: 18px;
+  border: 1px dashed var(--line);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.texture-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.texture-actions .secondary {
+  min-height: 36px;
+}

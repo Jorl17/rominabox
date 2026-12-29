@@ -51,6 +51,7 @@ export function ExportChoices({
   onTarget,
   destination,
   onDestination,
+  intelAvailable = true,
   intelMacs,
   onIntelMacs,
   fail,
@@ -60,6 +61,7 @@ export function ExportChoices({
   onTarget: (target: Platform) => void;
   destination: string;
   onDestination: (folder: string) => void;
+  intelAvailable?: boolean;
   intelMacs: boolean;
   onIntelMacs: (value: boolean) => void;
   fail: (reason: unknown) => void;
@@ -136,15 +138,18 @@ export function ExportChoices({
           )}
         </div>
       )}
-      {(target === "macos" || target === "both") && (
-        <Checkbox
-          className="export-choice"
-          label="Also runs on Intel Macs"
-          checked={intelMacs}
-          onChange={onIntelMacs}
-          help="Include what Intel Macs need too, which makes the app about twice as large."
-        />
-      )}
+      {(target === "macos" || target === "both") &&
+        (intelAvailable ? (
+          <Checkbox
+            className="export-choice"
+            label="Also runs on Intel Macs"
+            checked={intelMacs}
+            onChange={onIntelMacs}
+            help="Include what Intel Macs need too, which makes the app about twice as large."
+          />
+        ) : (
+          <p className="note">This game requires a Mac with Apple silicon.</p>
+        ))}
     </>
   );
 }

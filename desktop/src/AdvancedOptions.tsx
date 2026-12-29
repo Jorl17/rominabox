@@ -1,3 +1,4 @@
+import { GameOptions, type Options } from "./GameOptions";
 import type { Draft } from "./App";
 import { ChevronRight } from "lucide-react";
 import { Checkbox } from "./Help";
@@ -16,9 +17,11 @@ type Settings = Pick<
 /** The Advanced section of the Menu step: choices most authors leave alone. */
 export function AdvancedOptions({
   settings,
+  options,
   update,
 }: {
   settings: Settings;
+  options: Options;
   update: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
 }) {
   return (
@@ -68,6 +71,7 @@ export function AdvancedOptions({
           </select>
         </div>
       )}
+      <GameOptions options={options} />
     </details>
   );
 }

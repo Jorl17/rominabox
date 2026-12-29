@@ -21,7 +21,59 @@ export type GameInfo = {
   warnings: string[];
 };
 export type Picture = { path: string; url: string };
+export type Enhancements = {
+  choices: Record<string, string>;
+  texturePack?: string;
+};
+export type WindowsContent = {
+  layout: "automatic" | "folder";
+  installation: "prompt" | "automatic" | "off";
+};
+export type GameOption = {
+  key: string;
+  label: string;
+  help: string;
+  group: "picture" | "textures" | "compatibility";
+  choices: [string, string][];
+  default: string;
+};
+export type Available = {
+  controls: GameOption[];
+  intelMacsAvailable: boolean;
+  textures: { acceptsZip: boolean; images?: number } | null;
+};
+export type OptionQuery = {
+  readonly system: string;
+  target: ExportTarget;
+  intelMacs: boolean;
+  bothPlatforms: boolean;
+  pack?: { rom: string; path: string };
+};
+
+export function enhancements(request: OptionQuery): Promise<Available> {
+  if (native) return invoke("enhancements", { request });
+  return askWalkthrough(
+    "enhancements",
+    new URLSearchParams({ request: JSON.stringify(request) }),
+    "The game options could not be read.",
+  );
+}
+
+export async function pickTextures(directory: boolean) {
+  const path = await open({
+    multiple: false,
+    directory,
+    title: "Choose an HD texture pack",
+    filters: directory
+      ? undefined
+      : [{ name: "Texture pack", extensions: ["zip"] }],
+  });
+  return typeof path === "string" ? path : null;
+}
+
 export type ExportRequest = {
+  enhancements?: Enhancements;
+  windowsContent?: WindowsContent;
   /** Mac and Windows at once, in one zip. */
   bothPlatforms?: boolean;
   rom: string;
@@ -108,6 +160,7 @@ export class AppExists extends Error {
 const EXISTS_STAGE = "exists";
 export type ExportResult = {
   appPath: string;
+  supportingFolder?: string;
   installedBytes: number;
   runtimeBytes: number;
   contentBytes: number;

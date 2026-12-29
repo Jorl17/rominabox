@@ -147,6 +147,19 @@ describe("a project in the builder", () => {
     });
   });
 
+  it("keeps explicit game and folder choices", async () => {
+    const configured = {
+      ...everySetting,
+      bothPlatforms: false,
+      enhancements: { choices: { reduceFlicker: "enabled" } },
+      windowsContent: {
+        layout: "folder" as const,
+        installation: "off" as const,
+      },
+    };
+    expect(await reopenAndSave(configured)).toEqual(configured);
+  });
+
   it("stays a game for Mac and Windows", async () => {
     const both = { ...everySetting, target: "macos", bothPlatforms: true };
     expect(await reopenAndSave(both as typeof everySetting)).toEqual(both);
