@@ -500,8 +500,7 @@ pub(super) fn looks_like_pack(path: &Path) -> bool {
         };
         if entries.flatten().any(|entry| {
             entry.file_type().is_ok_and(|kind| kind.is_file())
-                && !crate::systems::candidates_for_extension(&extension_of(&entry.path()))
-                    .is_empty()
+                && super::drop_selection::game_candidate(&entry.path())
         }) {
             return false;
         }
