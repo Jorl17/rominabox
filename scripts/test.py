@@ -232,6 +232,26 @@ SCOPES = [
         [PYTHON, str(ROOT / "scripts/test_staging.py")],
     ),
     Scope(
+        "supporting",
+        "Windows Data folder discovery, moves, recovery, portability and removal using disposable fixtures",
+        "the installation dialog or sandbox. On a Mac the harness only compiles and links",
+        [PYTHON, str(ROOT / "scripts/test_supporting.py")],
+    ),
+    Scope(
+        "pcee2",
+        "the two core build recipes, toolchains and cache installation",
+        "a full core build or graphics and sound in a game",
+        [PYTHON, str(ROOT / "scripts/test_pcee2_build.py")],
+        slow=True,
+    ),
+    Scope(
+        "discconverter",
+        "the prepared authoring converter, licence, source archive and a CD and DVD round trip",
+        "gameplay or a foreign converter. Prepare the host with scripts/build_chdman.py first",
+        [PYTHON, str(ROOT / "scripts/test_chdman.py")],
+        slow=True,
+    ),
+    Scope(
         "windowscross",
         "the Mac cross-build's Windows kit, a packed NES export with the cached Windows core, and the installer contents when built",
         "Windows execution, installation, or gameplay. Skips unavailable cross-build artifacts",

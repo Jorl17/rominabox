@@ -72,7 +72,7 @@ def check_installer(resources: Path, folder: Path) -> None:
     test_windows_installer.extract_and_check(installer, folder)
     expected = {p.relative_to(resources).as_posix(): p for p in resources.rglob("*") if p.is_file()}
     # Each generated folder should contain only the target's own files.
-    actual = {p.relative_to(folder).as_posix() for name in ("runtime", "preview", "menu-previews", "bin")
+    actual = {p.relative_to(folder).as_posix() for name in ("runtime", "preview", "menu-previews", "bin", "authoring-tools")
               for p in (folder / name).rglob("*") if p.is_file()}
     if extra := actual - expected.keys():
         raise SystemExit(f"Unexpected installer resources: {sorted(extra)}")
@@ -80,6 +80,7 @@ def check_installer(resources: Path, folder: Path) -> None:
         installed = folder / name
         if not installed.is_file() or installed.read_bytes() != source.read_bytes():
             raise SystemExit(f"{installer.name} has a missing or different {name}")
+    check_x64(folder / "authoring-tools/chdman.exe")
     for name in (f"{build_builder.PROGRAM}.exe", "rominabox-cli.exe"):
         check_x64(folder / name)
     print(f"{installer.name} contains the two Windows programs and {len(expected)} matching resources")

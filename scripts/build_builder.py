@@ -210,6 +210,7 @@ def windows_resources(resources: Path, cli: Path) -> dict:
 
 def cross_builder(resources: Path, environment: dict[str, str]) -> Path:
     """Build the Windows CLI and Tauri installer on a Mac with cargo-xwin."""
+    build_chdman.prepare(resources / "authoring-tools", "windows-x86_64")
     arguments = ["--target", WINDOWS_TRIPLE]
     command = cli_build()
     subprocess.run(["cargo-xwin", *command[1:], "--locked", *arguments],
