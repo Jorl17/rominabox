@@ -96,9 +96,9 @@ fn audio(mut file: impl Read) -> bool {
     file.read_exact(&mut header).is_ok() && header.starts_with(b"MSU1")
 }
 
-/// Check just the directory of a native MSU-1 pack and the first eight
-/// bytes of a track. We copy the pack as it is, including any patch.
-fn packed_data(path: &Path) -> bool {
+/// A pack can contain just the numbered audio if we have the data file or
+/// track zero beside the game. Keep the pack intact, including any patch.
+fn usable_pack(path: &Path, loose_data_or_zero: bool) -> bool {
     let Ok(file) = fs::File::open(path) else {
         return false;
     };
@@ -111,7 +111,9 @@ fn packed_data(path: &Path) -> bool {
         };
         if file.name().ends_with(".msu")
             || file.name().ends_with("msu1.rom")
-            || (file.name().ends_with("-0.pcm") && audio(file))
+            || (track_name(file.name())
+                .is_some_and(|(_, number)| loose_data_or_zero || number == 0)
+                && audio(file))
         {
             return true;
         }
@@ -138,10 +140,13 @@ fn msu1_files(game: &Path, system: &System) -> Vec<PathBuf> {
     {
         files.push(sdk);
     }
-    if regular(&pack) && packed_data(&pack) {
+    let zero = game.with_file_name(format!("{stem}-0.pcm"));
+    let loose_data_or_zero =
+        !files.is_empty() || (regular(&zero) && fs::File::open(zero).is_ok_and(audio));
+    if regular(&pack) && usable_pack(&pack, loose_data_or_zero) {
         files.push(pack);
     }
-    if files.is_empty() && !regular(&game.with_file_name(format!("{stem}-0.pcm"))) {
+    if files.is_empty() && !loose_data_or_zero {
         return files;
     }
 
@@ -162,8 +167,6 @@ fn msu1_files(game: &Path, system: &System) -> Vec<PathBuf> {
         }
     }
     tracks.sort_unstable_by_key(|(track, _)| *track);
-    if !files.is_empty() || matches!(tracks.first(), Some((0, _))) {
-        files.extend(tracks.into_iter().map(|(_, path)| path));
-    }
+    files.extend(tracks.into_iter().map(|(_, path)| path));
     files
 }
