@@ -1,0 +1,102 @@
+//! Import from ordinary settings text. Never read an installed emulator.
+use rominabox_engine::enhancements::{import::preview, Query, Selection, Setting};
+use rominabox_engine::packaging::ExportTarget::Windows;
+use serde_json::{from_value, json, to_value};
+
+#[test]
+fn only_offer_import_for_settings_the_selected_cores_share() {
+    for (system, expected) in [
+        ("ps2", json!("pcsx2")),
+        ("gb", json!("libretro")),
+        ("megadrive", json!(null)),
+    ] {
+        let query: Query =
+            from_value(json!({"system":system,"target":"windows","bothPlatforms":true})).unwrap();
+        assert_eq!(
+            to_value(query.check().unwrap()).unwrap()["settingsImport"],
+            expected
+        );
+    }
+}
+
+#[test]
+fn direct_core_options_must_match_the_selected_game() {
+    let mut selection = Selection::default();
+    let file = "# a core option\ngambatte_gb_colorization = \"gbc\"\nreicast_custom_textures = \"enabled\"";
+    let result = preview("gb", Windows, &selection, &[file]).unwrap();
+    assert_eq!(result.applied.len(), 1);
+    let item = &result.applied[0];
+    assert_eq!(item.control, Some(Setting::Palette));
+    assert_eq!(item.choice.as_deref(), Some("GBC"));
+    assert!(!result.skipped.is_empty());
+    selection.imported = Some(result.imported);
+    assert!(preview("n64", Windows, &selection, &[]).is_err());
+    assert!(preview("ps2", Windows, &selection, &[]).is_err());
+    assert_eq!(
+        preview("gb", Windows, &selection, &[]).unwrap().applied[0].value,
+        item.value
+    );
+}
+
+#[test]
+fn reject_tampered_snapshot_values_and_unavailable_keys() {
+    for (key, value) in [
+        ("Folders/BIOS", "private"),
+        ("EmuCore/GS/upscale_multiplier", "7"),
+        ("EmuCore/GS/Renderer", "0"),
+        ("EmuCore/GS/UserHacks", "true\nHostFs = true"),
+        ("EmuCore/GS/UserHacks_AutoFlushLevel", "3"),
+        ("emucore/EnableGameFixes", "false"),
+    ] {
+        let selection =
+            from_value(json!({"imported":{"adapter":"pcsx2","values":{(key):value}}})).unwrap();
+        let message = preview("ps2", Windows, &selection, &[]).unwrap_err();
+        assert!(!message.contains("private"));
+    }
+}
+
+#[test]
+fn keep_personal_settings_out_of_the_snapshot_and_the_preview() {
+    let invalid = "C:\\private=secret\n[Folders]\nGameSettings=C:\\private\n\
+        [EmuCore/GS]\nRenderer=11\nupscale_multiplier=2.5\nfilter=private\n\
+        [EmuCore]\nHostFs=true\nEnablePINE=true\n[MemoryCards]\nSlot1_Filename=secret\n\
+        [EmuCore/GS]\n[broken\nfxaa=true\n[EmuCore/GS]\nCASSharpness=17";
+    let result = preview("ps2", Windows, &Selection::default(), &[invalid]).unwrap();
+    assert!(result.applied.is_empty());
+    assert!(!result.skipped.is_empty());
+    let encoded = serde_json::to_string(&result).unwrap();
+    assert!(!encoded.contains("private") && !encoded.contains("secret"));
+    for text in [
+        "\0".to_string(),
+        "x".repeat((2 << 20) + 1),
+        "\n".repeat(32_769),
+    ] {
+        assert!(preview("ps2", Windows, &Selection::default(), &[&text]).is_err());
+    }
+}
+
+#[test]
+fn preserve_global_values_when_no_game_file_exists_and_allow_removal() {
+    let mut settings = Selection::default();
+    settings.choices.insert(Setting::Resolution, "1".into());
+    let result = preview(
+        "ps2",
+        Windows,
+        &settings,
+        &["[EmuCore/GS]\nupscale_multiplier=4.0"],
+    )
+    .unwrap();
+    assert_eq!(result.applied[0].choice.as_deref(), Some("4"));
+    settings.imported = Some(result.imported);
+    assert_eq!(
+        to_value(&settings).unwrap()["imported"],
+        json!({
+            "adapter":"pcsx2","values":{"EmuCore/GS/upscale_multiplier":"4"}
+        })
+    );
+    settings.imported = None;
+    assert_eq!(
+        to_value(&settings).unwrap(),
+        json!({"choices":{"resolution":"1"}})
+    );
+}

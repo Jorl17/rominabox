@@ -48,6 +48,7 @@ pub(super) fn profile(target: Target) -> Profile {
     };
     let mut p = Profile {
         textures: Some(TextureAdapter::Pcee2),
+        settings_import: Some(import::Adapter::Pcsx2),
         conversion: vec![DiscFormat::DvdIso, DiscFormat::CdCue],
         video: Some("glcore"),
         options: vec![
