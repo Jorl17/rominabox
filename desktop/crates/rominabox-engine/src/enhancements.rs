@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 mod discovery;
+pub mod import;
 pub use discovery::{Available, Query};
 mod pcee2;
 pub(crate) use pcee2::ps2_bios;
@@ -43,11 +44,13 @@ pub struct Selection {
     pub choices: BTreeMap<Setting, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub texture_pack: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imported: Option<import::Imported>,
 }
 
 impl Selection {
     pub fn is_default(&self) -> bool {
-        self.choices.is_empty() && self.texture_pack.is_none()
+        self.choices.is_empty() && self.texture_pack.is_none() && self.imported.is_none()
     }
 }
 
@@ -59,7 +62,7 @@ pub enum Group {
     Compatibility,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Binding {
     Option(&'static str),
     Ini(&'static str, &'static str),
@@ -101,6 +104,7 @@ const WIDE: &str =
 pub struct Profile {
     pub controls: Vec<Control>,
     pub textures: Option<TextureAdapter>,
+    pub settings_import: Option<import::Adapter>,
     pub conversion: Vec<DiscFormat>,
     #[serde(skip)]
     options: Vec<(&'static str, &'static str)>,
@@ -148,16 +152,15 @@ impl Profile {
         if selection.texture_pack.is_some() && self.textures.is_none() {
             return Err("This game doesn't support HD texture packs.".into());
         }
-        let mut applied = Applied::default();
+        let mut settings = BTreeMap::new();
         for &(name, value) in &self.options {
-            applied.set(name, value);
+            settings.insert(Binding::Option(name), value.to_string());
         }
         for key in selection.choices.keys() {
             if !self.controls.iter().any(|control| control.key == *key) {
                 return Err("One of the advanced options isn't available for this game on the selected platform.".into());
             }
         }
-        let mut ini: BTreeMap<&str, String> = BTreeMap::new();
         for control in &self.controls {
             let selected = selection.choices.get(&control.key).map(String::as_str);
             if control.group == Group::Textures
@@ -178,23 +181,17 @@ impl Profile {
                 .iter()
                 .find(|(id, _)| *id == chosen)
                 .ok_or_else(|| format!("Choose a supported value for {}.", control.label))?;
-            match control.binding {
-                Binding::Option(name) => applied.set(name, value),
-                Binding::Ini(section, name) => ini
-                    .entry(section)
-                    .or_default()
-                    .push_str(&format!("{name} = {value}\n")),
-            }
-        }
-        for (section, lines) in ini {
-            applied.ini.push_str(&format!("[{section}]\n{lines}\n"));
+            settings.insert(control.binding, value.to_string());
         }
         if let Some(adapter) = self.textures.filter(|_| selection.texture_pack.is_some()) {
             for &(name, value) in adapter.options() {
-                applied.set(name, value);
+                settings.insert(Binding::Option(name), value.to_string());
             }
         }
-        Ok(applied)
+        if let Some(imported) = &selection.imported {
+            settings.extend(import::resolve(self, imported)?);
+        }
+        Ok(Applied::from_settings(settings))
     }
 }
 
@@ -205,11 +202,25 @@ pub(crate) struct Applied {
 }
 
 impl Applied {
-    fn set(&mut self, name: &str, value: &str) {
-        self.options.push(PixelOption {
-            key: name.to_owned(),
-            value: value.to_owned(),
-        });
+    fn from_settings(settings: BTreeMap<Binding, String>) -> Self {
+        let mut result = Self::default();
+        let mut current = None;
+        for (binding, value) in settings {
+            match binding {
+                Binding::Option(key) => result.options.push(PixelOption {
+                    key: key.to_owned(),
+                    value,
+                }),
+                Binding::Ini(section, key) => {
+                    if current != Some(section) {
+                        result.ini.push_str(&format!("[{section}]\n"));
+                        current = Some(section);
+                    }
+                    result.ini.push_str(&format!("{key} = {value}\n"));
+                }
+            }
+        }
+        result
     }
 }
 
@@ -316,6 +327,9 @@ pub fn profile(core: &Core, target: Target) -> Profile {
             ],
         ),
         _ => {}
+    }
+    if !p.controls.is_empty() {
+        p.settings_import = Some(import::Adapter::Libretro);
     }
     p
 }

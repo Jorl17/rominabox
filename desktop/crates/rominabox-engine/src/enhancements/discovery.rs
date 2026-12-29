@@ -32,6 +32,7 @@ pub struct Available {
     controls: Vec<Control>,
     intel_macs_available: bool,
     textures: Option<Textures>,
+    settings_import: Option<super::import::Adapter>,
 }
 
 #[derive(Serialize)]
@@ -64,6 +65,9 @@ impl Query {
                     .iter()
                     .any(|o| c.key == o.key && c.choices == o.choices && c.default == o.default)
             });
+            if profile.settings_import != other.settings_import || profile.controls.is_empty() {
+                profile.settings_import = None;
+            }
             if profile.textures != other.textures {
                 profile.textures = None;
             }
@@ -78,6 +82,7 @@ impl Query {
         };
         Ok(Available {
             controls: profile.controls,
+            settings_import: profile.settings_import,
             intel_macs_available,
             textures: profile.textures.map(|adapter| Textures {
                 accepts_zip: adapter.accepts_zip(),

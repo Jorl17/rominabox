@@ -72,19 +72,15 @@ fn the_same_cartridge_can_travel_inside_the_program_or_beside_it() {
     assert_eq!(fs::read(data.join("sonic.bin")).unwrap(), b"changed");
 }
 
-#[test]
-fn export_disc_with_a_pack_and_per_game_choices() {
-    use rominabox_engine::enhancements::Setting;
-    let root = workspace();
-    let kit = windows_kit(&root);
+fn disc_game(root: &std::path::Path) -> rominabox_engine::packaging::ExportRequest {
+    let kit = windows_kit(root);
     fs::copy(
         kit.join("cores/genesis_plus_gx_libretro.dll"),
         kit.join("cores/pcee2_libretro.dll"),
     )
     .unwrap();
     fs::write(kit.join("licenses/pcee2.txt"), "Test licence").unwrap();
-    let mut request = export_request_from(&root, kit);
-    let cancel = AtomicBool::new(false);
+    let mut request = export_request_from(root, kit);
     let game = &mut request.game;
     game.target = ExportTarget::Windows;
     game.system = "ps2".to_string();
@@ -101,6 +97,16 @@ fn export_disc_with_a_pack_and_per_game_choices() {
     bytes[16..30].copy_from_slice(b"0100AC20000101");
     fs::write(&bios, bytes).unwrap();
     game.firmware.push(bios);
+    request
+}
+
+#[test]
+fn export_disc_with_a_pack_and_per_game_choices() {
+    use rominabox_engine::enhancements::Setting;
+    let root = workspace();
+    let mut request = disc_game(&root);
+    let cancel = AtomicBool::new(false);
+    let game = &mut request.game;
     let pack = root.join("HD/replacements");
     fs::create_dir_all(&pack).unwrap();
     image::RgbaImage::new(8, 8)
@@ -187,4 +193,94 @@ fn export_disc_with_a_pack_and_per_game_choices() {
         .unwrap_err()
         .to_string()
         .contains("Internal Resolution"));
+}
+
+#[test]
+fn import_global_game_and_typed_settings_into_an_export() {
+    use rominabox_engine::enhancements::{import, Setting};
+    use rominabox_engine::projects::{
+        open_project, save_project, ProjectOpenRequest, ProjectSaveRequest,
+    };
+    let root = workspace();
+    let mut request = disc_game(&root);
+    let selection = &mut request.game.enhancements;
+    selection.choices.insert(Setting::Resolution, "2".into());
+    selection.choices.insert(Setting::GameFixes, "true".into());
+
+    let global = "\u{feff}; global preferences\r\n[EmuCore/GS]\r\nupscale_multiplier=3.0\r\n\
+        accurate_blending_unit=4\r\nfilter=2\r\nTriFilter=-1\r\n\
+        [EmuCore/CPU]\nFPU.Roundmode = 3\n[EmuCore]\nEnableGameFixes=false\n\
+        [Folders]\nGameSettings=C:\\private\\games\n[Achievements]\nToken=private-token\n";
+    let game = "[emucore/gs]\nUPSCALE_MULTIPLIER=4.0000\nFXAA=1\nfilter=1\n\
+        [EmuCore/Speedhacks]\nEECycleRate=-2\n[EmuCore/Gamefixes]\nEETimingHack=YES";
+    let preview =
+        import::preview("ps2", ExportTarget::Windows, selection, &[global, game]).unwrap();
+    let resolution = preview
+        .applied
+        .iter()
+        .find(|c| c.control == Some(Setting::Resolution))
+        .unwrap();
+    assert_eq!(resolution.choice.as_deref(), Some("4"));
+    assert!(resolution.overrides);
+    assert!(!preview.skipped.is_empty());
+    assert!(!serde_json::to_string(&preview).unwrap().contains("private"));
+    selection.imported = Some(preview.imported);
+
+    let edits = "upscale_multiplier=6\nUpScale_Multiplier=5\nEmuCore/GS/UserHacks=true\n\
+        EmuCore/GS/UserHacks_HalfPixelOffset=3";
+    let preview = import::preview("ps2", ExportTarget::Windows, selection, &[edits]).unwrap();
+    assert!(preview.skipped.is_empty());
+    let imported = preview.imported;
+    selection.imported = Some(imported.clone());
+
+    let archive_path = root.join("settings.rominabox");
+    save_project(&ProjectSaveRequest {
+        archive_path: archive_path.clone(),
+        settings: request.game.clone(),
+    })
+    .unwrap();
+    request.game = open_project(&ProjectOpenRequest {
+        archive_path,
+        extraction_dir: root.join("reopened"),
+    })
+    .unwrap()
+    .settings;
+    let restored = &request.game.enhancements;
+    assert_eq!(restored.imported.as_ref(), Some(&imported));
+    assert_eq!(restored.choices[&Setting::Resolution], "2");
+
+    let export = export_game(&request, &AtomicBool::new(false), |_| {}).unwrap();
+    unpack(&export.app_path, &root.join("unpacked"));
+    let res = root.join("unpacked/Resources");
+    let recipe = fs::read_to_string(res.join("Recipe/recipe.json")).unwrap();
+    assert!(!recipe.contains("private"));
+    let recipe: serde_json::Value = serde_json::from_str(&recipe).unwrap();
+    assert_eq!(
+        recipe["game"]["enhancements"]["imported"],
+        serde_json::to_value(imported).unwrap()
+    );
+    let options = fs::read_to_string(res.join("core-options/PCEE2/PCEE2.opt")).unwrap();
+    for (name, value) in [
+        ("pcsx2_upscale_multiplier", "5"),
+        ("pcsx2_blending_accuracy", "full"),
+        ("pcsx2_texture_filtering", "bilinear_forced"),
+        ("pcsx2_trilinear_filtering", "auto"),
+        ("pcsx2_fxaa", "enabled"),
+        ("pcsx2_ee_cycle_rate", "-2"),
+    ] {
+        let lines: Vec<_> = options.lines().filter(|l| l.starts_with(name)).collect();
+        assert_eq!(lines, [format!("{name} = \"{value}\"")]);
+    }
+    let settings = fs::read_to_string(res.join("defaults/pcsx2/inis/PCSX2.ini")).unwrap();
+    assert!(!settings.contains("private") && !settings.contains("upscale_multiplier"));
+    for line in [
+        "EnableGameFixes = false",
+        "EETimingHack = true",
+        "FPU.Roundmode = 3",
+        "UserHacks = true",
+        "UserHacks_HalfPixelOffset = 3",
+    ] {
+        assert!(settings.lines().any(|l| l == line), "{settings}");
+    }
+    assert_eq!(settings.matches("EnableGameFixes").count(), 1);
 }
