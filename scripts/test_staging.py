@@ -120,6 +120,61 @@ def builder_signs_only_mach_o() -> list[str]:
     return wrong
 
 
+def check_builder_merge() -> None:
+    """Join small Mac builders whose copies of chdman use different headers."""
+    if sys.platform != "darwin":
+        return
+    import plistlib
+    import shutil
+    import subprocess
+    from unittest.mock import patch
+
+    import build_builder
+    import build_chdman
+
+    def builder(root: Path, processor: str) -> Path:
+        app = root / f"{processor}.app"
+        contents = app / "Contents"
+        programs = contents / "MacOS"
+        programs.mkdir(parents=True)
+        (contents / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "com.example.builder", "CFBundleExecutable": "Builder",
+            "CFBundlePackageType": "APPL",
+        }))
+        subprocess.run(["clang", "-arch", processor, "-x", "c", "-", "-o", programs / "Builder"],
+                       input=b"int main(void) { return 0; }", check=True)
+        tools = contents / "Resources/authoring-tools"
+        tools.mkdir(parents=True)
+        shutil.copy2(programs / "Builder", tools / "chdman")
+        (tools / build_chdman.NOTICE).write_text(
+            f"{heading}\n\nsrc/{processor}.h (BSD-3-Clause)  Author\n{common}\n\nCOPYING\n\nLicence\n",
+            encoding="utf-8",
+        )
+        return app
+
+    heading = f"chdman {build_chdman.VERSION}\n{build_chdman.URL}\nSHA-256 {build_chdman.SHA256}"
+    common = "src/tools/chdman.cpp (BSD-3-Clause)  Author"
+    with tempfile.TemporaryDirectory() as scratch, patch.dict(os.environ, {"ROMINABOX_SIGN_IDENTITY": ""}):
+        root = Path(scratch)
+        arm, intel = builder(root, "arm64"), builder(root, "x86_64")
+        merged = build_builder.merge_universal(arm, intel, root / "Universal.app")
+        folder = Path("Contents/Resources/authoring-tools")
+        program = merged / folder / "chdman"
+        assert build_builder.processors_of(program) == ["arm64", "x86_64"]
+        subprocess.run(["codesign", "--verify", "--strict", program], check=True)
+        notice = (merged / folder / build_chdman.NOTICE).read_text(encoding="utf-8")
+        assert "src/arm64.h" in notice and "src/x86_64.h" in notice
+        assert notice.count(common) == notice.count("Licence") == 1
+        other = intel / folder / build_chdman.NOTICE
+        other.write_text(other.read_text(encoding="utf-8") + "Different terms", encoding="utf-8")
+        try:
+            build_builder.merge_universal(arm, intel, root / "Mismatch.app")
+        except SystemExit as error:
+            assert build_chdman.NOTICE in str(error)
+        else:
+            raise AssertionError("merged different licence terms")
+
+
 def launch_library_is_current() -> list[str]:
     """We build a macOS kit's launch library when we make the kit, from the
     launcher's sources and the player headers that they include, and record
@@ -172,6 +227,7 @@ def menu_pictures_are_found() -> list[str]:
 def main() -> int:
     failures: list[str] = []
 
+    check_builder_merge()
     signed = builder_signs_only_mach_o()
     for entry in signed:
         print(f"  FAIL {entry}")
