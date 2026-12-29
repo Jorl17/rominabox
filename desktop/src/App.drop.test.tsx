@@ -24,6 +24,7 @@ const shell = vi.hoisted(() => ({
   identified: [] as string[],
   files: [] as string[],
   cache: "",
+  lookup: null as Promise<void> | null,
   target: "macos",
   project: {} as object,
   reviews: [] as Enhancements[],
@@ -67,6 +68,7 @@ vi.mock("./bridge", async (importOriginal) => {
       files?: GameFiles,
     ) => {
       shell.identified.push(rom);
+      await shell.lookup;
       shell.files = files?.added ?? [];
       return cliResult("inspect", {
         rom,
@@ -98,6 +100,7 @@ describe("a file dropped on the window", () => {
     shell.identified = [];
     shell.files = [];
     shell.pick = [];
+    shell.lookup = null;
     shell.reviews = [];
     container = document.createElement("div");
     document.body.append(container);
@@ -199,6 +202,19 @@ describe("a file dropped on the window", () => {
         expectApplied();
       },
     );
+
+    it("accepts a separate pack while still looking up the game", async () => {
+      let finish!: () => void;
+      shell.lookup = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      await drop(game);
+      expect(container.querySelector("progress")).not.toBeNull();
+      await drop(pack);
+      await act(async () => finish());
+      await settle();
+      expectApplied();
+    });
 
     it("waits for the game when the pack arrives alone", async () => {
       await drop(pack);
