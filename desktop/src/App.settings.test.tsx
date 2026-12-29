@@ -198,6 +198,8 @@ it("reviews global and matching game settings before overrides and restores earl
       text.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await press("Preview settings");
+    expect(section.textContent).toContain("Internal Resolution");
+    expect(section.textContent).not.toContain("Automatic game fixes");
     expect(resolution.value).toBe("4");
     await press("Apply settings");
     expect(resolution.value).toBe("6");
