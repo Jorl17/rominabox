@@ -3,6 +3,7 @@
 #include <commctrl.h>
 #include <stdio.h>
 #include "content_dialog.h"
+#include "card_layout.h"
 #include "../launch.h"
 
 typedef struct {
@@ -24,10 +25,11 @@ static void control(HWND window, const wchar_t *kind, const wchar_t *text, int i
 
 static INT_PTR CALLBACK install_dialog(HWND window, UINT message, WPARAM w, LPARAM l) {
     if (message == WM_INITDIALOG) {
+        CardLayout bounds = card_layout(80);
         SetWindowTextW(window, L"Install game files?");
-        control(window, L"STATIC", (const wchar_t *)l, -1, SS_LEFT | SS_NOPREFIX, 12, 12, 281, 80);
-        control(window, L"BUTTON", L"Yes, install", IDYES, WS_TABSTOP | BS_DEFPUSHBUTTON, 70, 96, 80, 18);
-        control(window, L"BUTTON", L"No, keep data folder here", IDNO, WS_TABSTOP | BS_PUSHBUTTON, 156, 96, 137, 18);
+        control(window, L"STATIC", (const wchar_t *)l, -1, SS_LEFT | SS_NOPREFIX, 12, bounds.text, 281, 80);
+        control(window, L"BUTTON", L"Yes, install", IDYES, WS_TABSTOP | BS_DEFPUSHBUTTON, 70, bounds.actions, 80, 18);
+        control(window, L"BUTTON", L"No, keep data folder here", IDNO, WS_TABSTOP | BS_PUSHBUTTON, 156, bounds.actions, 137, 18);
         SendMessageW(window, DM_SETDEFID, IDYES, 0);
         return TRUE;
     }
@@ -57,7 +59,7 @@ int content_ask(uint64_t bytes) {
              L"Do you wish to do this? You won't see this question again after answering", size);
     layout.dialog.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_CENTER | DS_SETFONT;
     layout.dialog.cx = 305;
-    layout.dialog.cy = 126;
+    layout.dialog.cy = card_layout(80).bottom;
     layout.size = 9;
     wcscpy(layout.face, L"Segoe UI");
     return (int)DialogBoxIndirectParamW(GetModuleHandleW(NULL), &layout.dialog, NULL, install_dialog, (LPARAM)text);
