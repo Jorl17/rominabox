@@ -8,7 +8,22 @@
 .game-options .labeled-choice select {
   width: 100%;
 }
-.texture-pack {
+.texture-pack > summary {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.texture-pack [role="status"],
+.waiting-pack {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.texture-pack [role="status"] {
+  color: var(--accent);
+}
+.waiting-pack .text-button {
+  margin-left: 10px;
+}
+.texture-picker {
   display: grid;
   gap: 10px;
   padding: 18px;

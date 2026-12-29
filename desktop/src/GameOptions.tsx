@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, FolderOpen, FileArchive } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import * as bridge from "./bridge";
 import { Help } from "./Help";
-import { baseName } from "./shaderFiles";
 import "./GameOptions.css";
 
 export const gameDefaults = {
@@ -107,7 +106,7 @@ export function useGameOptions(
     ) ||
       Boolean(value.texturePack && !available.textures));
   async function add(path: string) {
-    if (!request || !available?.textures) return;
+    if (!request) return;
     const token = ++serial.current;
     setChecking(true);
     try {
@@ -198,111 +197,31 @@ export function GameChoice({
   );
 }
 
-function TexturePicker({ options }: { options: Options }) {
-  const { available, checking, value, add, remove, fail } = options;
-  const zip = available?.textures?.acceptsZip;
-  async function choose(directory: boolean) {
-    if (!bridge.native) return;
-    try {
-      const file = await bridge.pickTextures(directory);
-      if (file) await add(file);
-    } catch (error) {
-      fail(error);
-    }
-  }
-  return (
-    <div
-      className="texture-pack"
-      data-drop="texture"
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => {
-        e.preventDefault();
-        const files = e.dataTransfer.files;
-        if (files.length !== 1) return fail("Drop one texture pack at a time.");
-        const path = (files[0] as File & { path?: string }).path;
-        if (path) void add(path);
-      }}
-    >
-      <div>
-        HD texture pack{" "}
-        <Help label="About HD texture packs">
-          Replace artwork in the game with more detailed images. Choose a pack
-          made for this edition. It can make the app larger and use more memory.
-        </Help>
-      </div>
-      <div role="status">
-        {checking
-          ? "Checking the pack…"
-          : value.texturePack
-            ? baseName(value.texturePack)
-            : zip
-              ? "Drop a folder or ZIP file here."
-              : "Drop a folder here."}
-      </div>
-      <div className="texture-actions">
-        <button
-          className="secondary"
-          disabled={checking}
-          onClick={() => choose(true)}
-        >
-          <FolderOpen size={16} />
-          Choose folder
-        </button>
-        {zip && (
-          <button
-            className="secondary"
-            disabled={checking}
-            onClick={() => choose(false)}
-          >
-            <FileArchive size={16} />
-            Choose ZIP
-          </button>
-        )}
-        {value.texturePack && (
-          <button className="text-button" disabled={checking} onClick={remove}>
-            Remove pack
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
 export function GameOptions({ options }: { options: Options }) {
-  const { available, value } = options;
+  const { available } = options;
   if (!available) return null;
   const groups = [
     ["picture", "Game graphics"],
-    ["textures", "HD textures"],
     ["compatibility", "Game compatibility"],
   ] as const;
   return (
     <>
       {groups.map(([group, title]) => {
         const controls = available.controls.filter((c) => c.group === group);
-        if (group === "textures" ? !available.textures : !controls.length)
-          return null;
-        const body = (
-          <>
-            {group === "textures" && <TexturePicker options={options} />}
-            {(group !== "textures" || value.texturePack) &&
-              controls.map((control) => (
-                <GameChoice
-                  key={control.key}
-                  control={control}
-                  options={options}
-                />
-              ))}
-          </>
-        );
+        if (!controls.length) return null;
         return (
           <details key={group} className="advanced game-options">
             <summary>
               <ChevronRight size={16} />
               {title}
-              {group === "textures" && value.texturePack ? " · added" : ""}
             </summary>
-            {body}
+            {controls.map((control) => (
+              <GameChoice
+                key={control.key}
+                control={control}
+                options={options}
+              />
+            ))}
           </details>
         );
       })}

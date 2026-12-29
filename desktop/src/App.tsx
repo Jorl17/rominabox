@@ -5,7 +5,6 @@ import {
   Check,
   ChevronRight,
   FileImage,
-  FolderOpen,
   LoaderCircle,
   Plus,
   Save,
@@ -37,6 +36,9 @@ import { filesThatTravel } from "./travelingFiles";
 import { ExportChoices, type Platform } from "./ExportChoices";
 import { FirmwarePicker } from "./FirmwarePicker";
 import { BackgroundPicker } from "./BackgroundPicker";
+import { OpeningStep } from "./OpeningStep";
+import { TexturePack } from "./TexturePack";
+import { baseName } from "./shaderFiles";
 import { AdvancedOptions } from "./AdvancedOptions";
 import { NO_SHADERS, PictureFilters, addCustomShader } from "./PictureFilters";
 import { gameDefaults, projectOptions, useGameOptions } from "./GameOptions";
@@ -86,6 +88,7 @@ export function App() {
   const [platform, setPlatform] = useState<Platform | null>(null);
   const exportTarget = platform === "both" ? host : (platform ?? host);
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [pendingPack, setPendingPack] = useState<string | null>(null);
   const [info, setInfo] = useState<bridge.GameInfo | null>(null);
   const [traveling, setTraveling] = useState<string[]>([]);
   const [draft, setDraft] = useState<Draft>(defaults);
@@ -242,6 +245,23 @@ export function App() {
     setBusy(null);
     setStep(0);
   }
+  // A patch may become the entry disc during lookup. Wait for that disc
+  // before checking the pack, regardless of which file arrived first.
+  useEffect(() => {
+    if (!pendingPack || step !== 1 || !info || !options.request) return;
+    setPendingPack(null);
+    void options.add(pendingPack);
+  }, [pendingPack, step, info, options.request]);
+
+  async function chooseFiles(paths: string[]) {
+    const { rom, added, texturePack } = await bridge.splitDrop(paths);
+    if (texturePack) {
+      setError("");
+      setPendingPack(texturePack);
+    }
+    if (rom) choose({ path: rom, name: baseName(rom), added });
+    else if (info) setStep(1);
+  }
   function browserChoose(files: FileList | null) {
     if (!files?.length) return;
     if (files.length !== 1) {
@@ -264,7 +284,7 @@ export function App() {
     }
     try {
       const path = await bridge.pickFile("game");
-      if (path) choose({ path, name: path.split(/[\\/]/).pop() || path });
+      if (path) await chooseFiles([path]);
     } catch (e) {
       fail(e);
     }
@@ -473,6 +493,7 @@ export function App() {
       // In open_project we reject a design or palette that this build lacks.
       const loaded = await bridge.openProject(path);
       const settings = loaded.settings;
+      setPendingPack(null);
       generation.current++;
       imageGeneration.current.icon++;
       imageGeneration.current.background++;
@@ -567,22 +588,26 @@ export function App() {
     // The Installed games section covers the steps and takes no files.
     if (busy || under?.closest(".game-data")) return;
     const target = under?.closest("[data-drop]")?.getAttribute("data-drop");
-    // A dropped game comes with its patches, and anything else is one file.
-    if (paths.length !== 1 && (target || step !== 0)) {
+    if (step === 0) {
+      void chooseFiles(paths).catch(fail);
+      return;
+    }
+    if (paths.length !== 1) {
       setError("Drop one file at a time.");
       return;
     }
-    if (target === "icon" || target === "background")
-      loadPicture(target, paths[0]).catch(fail);
-    else if (target === "texture") void options.add(paths[0]);
+    if (target === "texture") void options.add(paths[0]);
+    else if (step === 1 && info)
+      bridge
+        .splitDrop(paths)
+        .then(({ texturePack }) => {
+          if (texturePack) setPendingPack(texturePack);
+          else if (target === "icon") return loadPicture(target, paths[0]);
+        })
+        .catch(fail);
+    else if (target === "background") loadPicture(target, paths[0]).catch(fail);
     else if (target === "shader")
       addCustomShader(paths[0], setShaders).catch(fail);
-    else if (step === 0)
-      choose({
-        path: paths[0],
-        name: paths[0].split(/[\\/]/).pop() || paths[0],
-        added: paths.slice(1),
-      });
   };
   useEffect(() => {
     // The browser walkthrough has no backend, so we supply the answer of the
@@ -850,69 +875,22 @@ export function App() {
               <h1 ref={heading} tabIndex={-1}>
                 Choose a game
               </h1>
-              <div
-                className={`drop-zone ${dragging ? "dragging" : ""} ${selection ? "has-file" : ""}`}
-                data-drop="game"
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragging(true);
+              <OpeningStep
+                selection={selection}
+                pendingPack={pendingPack}
+                removePack={() => setPendingPack(null)}
+                busy={busy}
+                dragging={dragging}
+                setDragging={setDragging}
+                online={online}
+                setOnline={(value) => {
+                  setOnline(value);
+                  setInfo(null);
                 }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDragging(false);
-                  browserChoose(e.dataTransfer.files);
-                }}
-              >
-                <IconArt />
-                <h2>{selection ? selection.name : "Drop your game here"}</h2>
-                {selection?.size !== undefined && (
-                  <span className="file-size">
-                    {formatBytes(selection.size)}
-                  </span>
-                )}
-                <button className="secondary" onClick={chooseGame}>
-                  {selection ? "Change file" : "Choose a file"}
-                  <Plus size={17} />
-                </button>
-              </div>
-              <div className="opening-tools">
-                <details className="advanced lookup-settings">
-                  <summary>
-                    <ChevronRight size={16} />
-                    Advanced
-                  </summary>
-                  <Checkbox
-                    label="Look up game details"
-                    checked={online}
-                    onChange={(value) => {
-                      setOnline(value);
-                      setInfo(null);
-                    }}
-                    help="Use established game catalogs and artwork. Only the matched title is sent to look up the cover. The ROM stays on your computer."
-                  />
-                </details>
-                {bridge.native && (
-                  <div className="project-action">
-                    <button
-                      className="text-button"
-                      disabled={!!busy}
-                      onClick={openProject}
-                    >
-                      {busy === "project" ? (
-                        <LoaderCircle size={16} className="spin" />
-                      ) : (
-                        <FolderOpen size={16} />
-                      )}{" "}
-                      Open project
-                    </button>
-                    <Help label="About opening projects">
-                      Open a saved build, including its game, images and
-                      settings, to make changes or export again.
-                    </Help>
-                  </div>
-                )}
-              </div>
+                chooseGame={chooseGame}
+                browserChoose={browserChoose}
+                openProject={openProject}
+              />
             </>
           ) : step === 1 ? (
             <>
@@ -1086,6 +1064,7 @@ export function App() {
                       />
                     </div>
                   )}
+                  <TexturePack options={options} />
                   <details className="advanced">
                     <summary>
                       <ChevronRight size={16} />
@@ -1100,7 +1079,7 @@ export function App() {
                       {info.filename}
                       {info.size > 0 ? ` · ${formatBytes(info.size)}` : ""}
                     </p>
-                    <AddGameFiles {...filesProps} />
+                    <AddGameFiles {...filesProps} options={options} />
                   </details>
                 </>
               ) : (

@@ -8,7 +8,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cliResult } from "./cliTesting";
-import type { GameFiles } from "./bridge";
+import type { GameFiles, ImportRequest, Enhancements } from "./bridge";
 import type { Hotkeys } from "./hotkeys";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -25,6 +25,8 @@ const shell = vi.hoisted(() => ({
   files: [] as string[],
   cache: "",
   target: "macos",
+  project: {} as object,
+  reviews: [] as Enhancements[],
   pick: [] as string[],
 }));
 vi.mock("./bridge", async (importOriginal) => {
@@ -49,6 +51,12 @@ vi.mock("./bridge", async (importOriginal) => {
       cliResult("firmware", { system, files }),
     travelingFiles: async (rom: string, system: string, files: GameFiles) =>
       cliResult("content", { rom, system, files }),
+    pickProjectOpen: async () => "project.rominabox",
+    openProject: async () => ({ settings: shell.project }),
+    importSettings: async (request: ImportRequest) => {
+      shell.reviews.push(request.selection);
+      return cliResult("import-settings", request);
+    },
     pickGameFiles: async () => shell.pick,
     pickFile: async () => shell.pick[0],
     games: () => Promise.resolve([]),
@@ -90,6 +98,7 @@ describe("a file dropped on the window", () => {
     shell.identified = [];
     shell.files = [];
     shell.pick = [];
+    shell.reviews = [];
     container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
@@ -166,6 +175,113 @@ describe("a file dropped on the window", () => {
       await drop(game, patch);
       expect(shell.identified).toEqual([game]);
       expect(shell.files).toEqual([patch]);
+    });
+
+    const applied = () =>
+      container.querySelector(".texture-pack summary [role=status]")
+        ?.textContent;
+    const expectApplied = () => {
+      expect(container.querySelector(".error")?.textContent).toBeUndefined();
+      expect(applied()).toBe("Applied · SLUS-25012");
+      expect(container.querySelector(".traveling")?.textContent).not.toContain(
+        "SLUS-25012",
+      );
+    };
+
+    it.each(["pack", "game"])(
+      "keeps the patch with the game when the %s comes first",
+      async (first) => {
+        await drop(
+          ...(first === "game" ? [game, pack, patch] : [pack, patch, game]),
+        );
+        expect(shell.identified).toEqual([game]);
+        expect(shell.files).toEqual([patch]);
+        expectApplied();
+      },
+    );
+
+    it("waits for the game when the pack arrives alone", async () => {
+      await drop(pack);
+      expect(shell.identified).toEqual([]);
+      expect(container.textContent).toContain(
+        "Choose the game to apply this pack.",
+      );
+      expect(container.textContent).toContain("SLUS-25012");
+      shell.pick = [game];
+      await click("Choose a file");
+      expectApplied();
+    });
+
+    it("forgets a removed pack and accepts one anywhere on Details", async () => {
+      await drop(pack);
+      await click("Remove pack");
+      await drop(game);
+      expect(applied()).toBe("");
+      expect(container.querySelector(".texture-pack details")).toBeNull();
+      await drop(pack);
+      expectApplied();
+      const section =
+        container.querySelector<HTMLDetailsElement>(".texture-pack")!;
+      expect(section.open).toBe(false);
+      expect(
+        section.nextElementSibling?.querySelector("summary")?.textContent,
+      ).toBe("More details");
+      await act(async () => section.querySelector("summary")!.click());
+      const advanced = section.querySelector("details")!;
+      expect(advanced.open).toBe(false);
+      expect(advanced.querySelector("summary")?.textContent).toBe("Advanced");
+      expect(advanced.textContent).toContain("When to load images");
+      await click("Remove pack");
+      expect(applied()).toBe("");
+      expect(section.querySelector("details")).toBeNull();
+    });
+
+    it("applies the pack from Add files and keeps the other files", async () => {
+      await drop(game);
+      shell.pick = [patch, pack];
+      await click("Add files…");
+      expectApplied();
+      expect(shell.files).toEqual([patch]);
+    });
+
+    it("checks a waiting pack against the disc before applying it", async () => {
+      writeFileSync(game, "BOOT2 = cdrom0:\\SLUS_250.13;1");
+      await drop(pack);
+      await drop(game);
+      expect(container.querySelector(".error")?.textContent).toContain(
+        "SLUS-25013",
+      );
+      expect(applied()).toBe("");
+    });
+
+    it("keeps the imported settings and manual choices when removing a project pack", async () => {
+      const imported = {
+        adapter: "pcsx2",
+        values: { "EmuCore/GS/upscale_multiplier": "4" },
+      };
+      const { title, system } = cliResult<{ title: string; system: string }>(
+        "inspect",
+        { rom: game, online: false, cache: shell.cache },
+      );
+      shell.project = {
+        rom: game,
+        title,
+        system,
+        target: "macos",
+        enhancements: {
+          texturePack: pack,
+          choices: { resolution: "3", textureLoading: "false" },
+          imported,
+        },
+      };
+      await click("Open project");
+      expectApplied();
+      await click("Remove pack");
+      expect(applied()).toBe("");
+      expect(shell.reviews.at(-1)).toEqual({
+        choices: { resolution: "3" },
+        imported,
+      });
     });
   });
 });
