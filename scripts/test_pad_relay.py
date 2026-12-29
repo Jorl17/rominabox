@@ -9,9 +9,9 @@ and the DirectInput stand-in of the player
 that DirectInput lists outside and every other device as DirectInput lists
 it. We set up a controller, read it within the range that the game set,
 send it rumble through the launcher, and stop answering in the launcher,
-after which the game must lose its controllers. We skip what requires a
-controller when none is connected, and report that. In the launcher we send
-rumble through SDL when DirectInput cannot, so we link its side with the
+after which the game must lose its controllers. We also send presses and
+axis changes through an SDL virtual DualSense and check both rumble motors
+through the relay, even without physical hardware. We link the launcher with the
 recipe's SDL2, built in the launcher build folder of this checkout as for the
 launcher. The relay is only for Windows, and elsewhere we only check that
 both sides build for it with zig, against SDL's own headers.

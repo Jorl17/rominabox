@@ -3,8 +3,8 @@
  * (desktop/src-tauri/launcher/windows/pad_relay.c) and the DirectInput
  * stand-in of the player (vendor/retroarch/input/drivers/rominabox_dinput.c)
  * in one process, communicating through the block and the events as a game
- * and its launcher do. Without a controller, we skip and report the checks
- * that require one. We build and run this from scripts/test_pad_relay.py. */
+ * and its launcher do. We also attach a virtual DualSense through SDL so
+ * we can check input and both motors without a physical controller. */
 #define WIN32_LEAN_AND_MEAN
 #define DIRECTINPUT_VERSION 0x0800
 #include <windows.h>
@@ -257,6 +257,22 @@ static void check_dualsense(IDirectInput8A *through, const Listed *before) {
       info.dwSize = sizeof info;
       CHECK(IDirectInputDevice8_GetDeviceInfo(pad, &info) == DI_OK &&
             info.guidProduct.Data1 == (DWORD)MAKELONG(desc.vendor_id, desc.product_id), "wrong autoconfig model");
+      /* Button numbers in the Windows DualSense profile, including the
+       * touchpad click and microphone button available for rebinding. */
+      const int inputs[] = {SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B,
+                            SDL_CONTROLLER_BUTTON_Y, SDL_CONTROLLER_BUTTON_LEFTSHOULDER,
+                            SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, -1, -1, SDL_CONTROLLER_BUTTON_BACK,
+                            SDL_CONTROLLER_BUTTON_START, SDL_CONTROLLER_BUTTON_LEFTSTICK,
+                            SDL_CONTROLLER_BUTTON_RIGHTSTICK, SDL_CONTROLLER_BUTTON_GUIDE, 16, 15};
+      for (i = 0; i < (int)SDL_arraysize(inputs); i++) {
+         if (inputs[i] < 0)
+            continue;
+         SDL_JoystickSetVirtualButton(stick, inputs[i], 1);
+         CHECK(IDirectInputDevice8_GetDeviceState(pad, sizeof state, &state) == DI_OK, "button %d unreadable", i);
+         for (j = 0; j < (int)SDL_arraysize(inputs); j++)
+            CHECK(state.rgbButtons[j] == (j == i ? 0x80 : 0), "button %d gave %u at %d", i, state.rgbButtons[j], j);
+         SDL_JoystickSetVirtualButton(stick, inputs[i], 0);
+      }
       SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_A, 1);
       SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_GUIDE, 1);
       SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_START, 1);
@@ -269,7 +285,8 @@ static void check_dualsense(IDirectInput8A *through, const Listed *before) {
       CHECK(state.rgbButtons[1] && state.rgbButtons[12] && state.rgbButtons[9] && !state.rgbButtons[2],
             "Cross, PS or Options missing");
       CHECK(state.rgdwPOV[0] == 13500 && state.rgdwPOV[1] == (DWORD)-1, "wrong D-pad diagonal");
-      CHECK(state.lX == -1000 && state.lRz == 1000 && state.lRx == 1000 && state.lRy == -1000,
+      CHECK(state.lX == -1000 && state.lRz == 1000 && state.lRx == 1000 && state.lRy == -1000 &&
+            state.rgbButtons[6] && !state.rgbButtons[7],
             "wrong sticks or triggers: %ld %ld %ld %ld", state.lX, state.lRz, state.lRx, state.lRy);
       for (i = 0; i < 2; i++) {
          DWORD axis = i ? DIJOFS_Y : DIJOFS_X;
