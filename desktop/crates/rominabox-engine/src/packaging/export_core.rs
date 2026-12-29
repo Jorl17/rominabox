@@ -117,10 +117,22 @@ pub(super) fn prepare_core<F>(
 where
     F: FnMut(ExportProgress),
 {
-    // An explicit core is the one we ship, so we fetch none.
-    let (Some(resolved), None) = (resolved, &request.core) else {
+    let Some(resolved) = resolved else {
         return Ok(());
     };
+    for build in &resolved.builds {
+        crate::cores::check_local_build(
+            &resolved.core.component,
+            build.platform,
+            build.cache.as_deref().unwrap_or(&request.runtime_kit),
+            request.core.as_deref(),
+        )
+        .map_err(|message| ExportError::new(ErrorStage::Cores, message))?;
+    }
+    // An explicit core is the one we ship, so we fetch none.
+    if request.core.is_some() {
+        return Ok(());
+    }
     let wanted: Vec<_> = resolved
         .builds
         .iter()

@@ -231,11 +231,8 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 impl Library {
-    /// Bring the core of the game `identity` to the newest nightly. We first
-    /// refresh the core in `cache`, the cache of the cores for this computer,
-    /// from the server, as an export does, then put it into the game when it
-    /// differs from the core the game has. `kit` is the runtime kit, where a
-    /// core that is in no download list comes from.
+    /// Update the installed core from the local build or the newest nightly
+    /// in the cache for this computer. Use the same files as a new export.
     pub fn update_core(
         &self,
         identity: &str,
@@ -250,6 +247,7 @@ impl Library {
                 .map(|&target| {
                     let artifact = core.core.artifact_for(target).ok_or_else(|| format!("We have no {target} core."))?;
                     let cache = crate::export_cores::cache_for(cache, own, target)?;
+                    crate::cores::check_local_build(&core.core.component, target, &cache, None)?;
                     Ok((target, Path::new("cores").join(artifact), cache))
                 })
                 .collect::<Result<Vec<_>, String>>()?;

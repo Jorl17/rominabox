@@ -151,3 +151,90 @@ fn a_core_that_needs_a_missing_library_is_refused_and_the_game_stays() {
     assert!(files(&app) == before, "a refused core changed the game");
     assert_eq!(left_work(&app), Vec::<String>::new());
 }
+
+#[cfg(target_arch = "aarch64")]
+#[test]
+fn the_cli_uses_the_developer_core_source_for_the_builder_cache() {
+    let root = workspace();
+    let cache = cache(&root);
+    let output = Command::new(env!("CARGO_BIN_EXE_rominabox-cli"))
+        .arg("places")
+        .env("ROMINABOX_CORE_SOURCE", &cache)
+        .env("ROMINABOX_OFFLINE", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let places: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(places["result"]["coreCache"], serde_json::json!(cache));
+}
+
+#[cfg(target_arch = "aarch64")]
+#[test]
+fn a_local_build_needs_the_core_and_its_notices_on_export_and_update() {
+    use rominabox_engine::packaging::export_game_fetching;
+
+    struct NoNetwork;
+    impl Transport for NoNetwork {
+        fn head(&self, url: &str) -> Result<Version, ()> {
+            panic!("unexpected update check at {url}")
+        }
+        fn get(&self, url: &str) -> Result<Response, ()> {
+            panic!("unexpected download from {url}")
+        }
+    }
+
+    let root = workspace();
+    let mut request = export_request(&root);
+    let cache = cache(&root);
+    request.core_cache = Some(cache.clone());
+    request.game.system = "ps2".into();
+    request.game.rom = root.join("Disc.iso");
+    fs::write(&request.game.rom, b"BOOT2 = cdrom0:\\SLUS_250.12;1").unwrap();
+    let bios = root.join("Console.bin");
+    let mut bytes = vec![0; 4 << 20];
+    bytes[256..261].copy_from_slice(b"RESET");
+    bytes[268] = 16;
+    bytes[272..278].copy_from_slice(b"ROMVER");
+    bytes[284] = 14;
+    bytes[16..30].copy_from_slice(b"0100AC20000101");
+    fs::write(&bios, bytes).unwrap();
+    request.game.firmware.push(bios);
+    let export = || export_game_fetching(&request, &AtomicBool::new(false), |_| {}, &NoNetwork);
+    let missing = export().unwrap_err().message;
+    assert!(missing.contains("pcee2_libretro.dylib") && !missing.contains("download"), "{missing}");
+
+    let binary = cache.join("cores/pcee2_libretro.dylib");
+    let licence = cache.join("licenses/pcee2.txt");
+    mac_library(&binary, "unsigned retro_api_version(void) { return 1; }", &[]);
+    fs::write(request.runtime_kit.join("licenses/pcee2.txt"), "unrelated text").unwrap();
+    let missing = export().unwrap_err().message;
+    assert!(missing.contains("pcee2.txt"), "{missing}");
+    fs::create_dir_all(licence.parent().unwrap()).unwrap();
+    fs::write(&licence, "first build").unwrap();
+    let app = export().unwrap().app_path;
+    let resources = app.join("Contents/Resources");
+    let notice = resources.join("Legal/Licenses/pcee2.txt");
+    assert_eq!(fs::read_to_string(&notice).unwrap(), "first build");
+
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(resources.join("game.json")).unwrap()).unwrap();
+    let identity = manifest["identity"].as_str().unwrap();
+    let library = Library::at(root.join("data"), Layout::Macos);
+    install(&library, &app, identity, "saved");
+    let update = || library.update_core(identity, &request.runtime_kit, &cache, &NoNetwork);
+    assert_eq!(update(), Ok(CoreUpdate::Current));
+    mac_library(&binary, "unsigned retro_api_version(void) { return 2; }", &[]);
+    fs::write(&licence, "").unwrap();
+    let before = files(&app);
+    let refused = update().unwrap_err();
+    assert!(refused.contains("pcee2.txt"), "{refused}");
+    assert!(files(&app) == before);
+    fs::write(&licence, "second build").unwrap();
+    assert_eq!(update(), Ok(CoreUpdate::Updated));
+    assert_eq!(fs::read_to_string(&notice).unwrap(), "second build");
+    assert_eq!(signature_problems(&app), "");
+    let installed = fs::read(resources.join("game-core.dylib")).unwrap();
+    fs::remove_file(&binary).unwrap();
+    library.update_engine(identity, &request.runtime_kit).unwrap();
+    assert_eq!(fs::read(resources.join("game-core.dylib")).unwrap(), installed);
+    assert_eq!(fs::read_to_string(&notice).unwrap(), "second build");
+}

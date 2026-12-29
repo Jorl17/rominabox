@@ -185,6 +185,18 @@ impl Places {
     /// that moves with a profile between machines, and on macOS it is
     /// Application Support.
     pub fn core_cache(&self, target: Target) -> Result<PathBuf, String> {
+        // For a developer build, use the same target folder as the preparation
+        // scripts. For other targets look beside it, as in a two-platform export.
+        if let Some(source) = std::env::var_os("ROMINABOX_CORE_SOURCE").filter(|s| !s.is_empty()) {
+            let cache = PathBuf::from(source);
+            let own = cache
+                .file_name()
+                .and_then(|s| s.to_str())
+                .and_then(Target::parse)
+                .or_else(Target::host)
+                .ok_or("Name the folder of the developer core source for its target.")?;
+            return crate::export_cores::cache_for(&cache, own, target);
+        }
         let data = dirs::data_local_dir().ok_or("this machine has no local data folder for cores")?;
         Ok(crate::export_cores::cache_folder(
             &data.join(&self.identifier).join("core-cache"),
@@ -500,9 +512,7 @@ mod tests {
     }
 }
 
-/// Bring the core of the installed game `identity` to the newest nightly,
-/// from the builder's core cache for this computer, as an export takes it,
-/// with `kit` as the runtime kit.
+/// Update a game with the same core we would use in a new export.
 pub fn update_core(
     library: &crate::game_library::Library,
     identity: &str,
