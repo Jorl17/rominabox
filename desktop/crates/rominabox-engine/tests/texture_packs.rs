@@ -230,3 +230,19 @@ fn textures_refuse_links_out_of_a_folder() {
         .unwrap_err()
         .contains("link"));
 }
+
+#[test]
+fn textures_reject_an_incomplete_or_unsupported_dds_image() {
+    let root = Scratch::dir("texture-pack");
+    let disc = game(&root);
+    let pack = root.join("pack.zip");
+    let mut unsupported = dds();
+    unsupported[84..88].copy_from_slice(b"BC5U");
+    let mut dx10 = dds();
+    dx10[84..88].copy_from_slice(b"DX10");
+    for bytes in [&dds()[..130], &unsupported, &dx10] {
+        archive(&pack, &[("abc-00000001.dds", bytes)]);
+        let error = TextureAdapter::Pcee2.inspect(&disc, &pack).unwrap_err();
+        assert!(error.contains("abc-00000001.dds"), "{error}");
+    }
+}
