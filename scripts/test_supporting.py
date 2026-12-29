@@ -233,6 +233,26 @@ class SupportingFolders(unittest.TestCase):
         self.launch(self.installed, action="portable", warning="couldn't make")
         self.intact(self.installed)
         self.assertEqual(other.read_bytes(), b"unrelated")
+        self.assertFalse(self.installed.with_suffix(".choice").exists())
+
+    def test_cancel_portable_keeps_the_prior_installation_choice(self) -> None:
+        self.export("automatic")
+        self.launch(self.installed)
+        self.launch(self.installed, action="portable", volume="cancel", warning="couldn't make")
+        self.assertFalse(self.installed.with_suffix(".choice").exists())
+        self.intact(self.installed)
+        self.assertFalse(self.beside.exists())
+        self.launch(self.installed)
+
+    def test_failed_portable_preserves_an_earlier_refusal(self) -> None:
+        self.export()
+        self.launch(self.beside, answer="no")
+        self.export("automatic")
+        self.launch(self.installed)
+        self.beside.write_bytes(b"occupied")
+        self.launch(self.installed, action="portable", warning="couldn't make")
+        self.intact(self.installed)
+        self.assertEqual(self.installed.with_suffix(".choice").read_bytes(), b"declined")
 
     def test_uninstall_preserves_portable_other_game_and_revision(self) -> None:
         self.export("automatic")
