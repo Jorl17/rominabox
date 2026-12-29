@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import * as bridge from "./bridge";
+import type { Options } from "./GameOptions";
 import { alsoImporting } from "./AlsoImporting";
 import { CompressedPatchQuestion } from "./CompressedPatch";
 import { choose, leavingOut, type FilesProps } from "./travelingFiles";
@@ -19,18 +20,33 @@ function kind(role: bridge.FileRole): string {
 }
 
 /** How to add files to the game in More details: the file picker of the app. */
-export function AddGameFiles(props: FilesProps) {
+export function AddGameFiles(props: FilesProps & { options: Options }) {
   if (!bridge.native || !props.entry) return null;
   async function add() {
-    const picked = await bridge.pickGameFiles();
-    if (picked.length)
-      await choose(props, {
-        ...props.files,
-        added: [...props.files.added, ...picked],
-      });
+    try {
+      const picked = await bridge.pickGameFiles();
+      if (!picked.length) return;
+      const { added, texturePack } = await bridge.splitDrop([
+        props.entry,
+        ...picked,
+      ]);
+      if (added.length)
+        await choose(props, {
+          ...props.files,
+          added: [...props.files.added, ...added],
+        });
+      if (texturePack) await props.options.add(texturePack);
+    } catch (error) {
+      props.onError(error);
+    }
   }
   return (
-    <button type="button" className="secondary game-file-add" onClick={add}>
+    <button
+      type="button"
+      className="secondary game-file-add"
+      disabled={props.options.checking}
+      onClick={add}
+    >
       Add files…
     </button>
   );
