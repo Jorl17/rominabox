@@ -76,3 +76,30 @@ fn dvd_conversion_preserves_bytes_including_the_last_partial_hunk() {
         fs::metadata(path).unwrap().len()
     );
 }
+
+#[test]
+fn sample_both_kinds_of_data_on_a_disc_with_alternating_hunks() {
+    let root = Scratch::dir("rominabox-disc-sampling");
+    let path = root.join("Alternating.iso");
+    let mut image = File::create(&path).unwrap();
+    let mut stream = 42u32;
+    let mut data = [0; DVD_HUNK];
+    for _ in 0..96 {
+        for byte in &mut data {
+            stream ^= stream << 13;
+            stream ^= stream >> 17;
+            stream ^= stream << 5;
+            *byte = stream as u8;
+        }
+        image.write_all(&data).unwrap();
+        image.write_all(&[0; DVD_HUNK]).unwrap();
+    }
+    drop(image);
+    let len = (DVD_HUNK * 192) as u64;
+    let bound = estimate(&mut File::open(path).unwrap(), len, DVD_HUNK).unwrap();
+    assert!(
+        bound >= len / 2,
+        "estimated {bound} with {} bytes of noise",
+        len / 2
+    );
+}
