@@ -976,6 +976,7 @@ fn validate_relative_content_path(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub mod conversion;
 mod patched;
 pub use patched::{CompressedPatches, Unpacked};
 #[cfg(test)]
