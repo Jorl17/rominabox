@@ -217,17 +217,22 @@ int support_can_grant(const wchar_t *folder) {
     return 1;
 }
 
-static int remember(const char *answer) {
-    char *prior;
-    int ok;
-    if (!parents(choice, wcslen(parent) + 1, 1))
-        return 0;
-    prior = read_text(choice, 16);
-    ok = prior && !strcmp(prior, answer);
-    if (!ok && prior && !strcmp(prior, "declined") && !strcmp(answer, "portable"))
-        DeleteFileW(choice);
-    free(prior);
-    return ok || write_new(choice, answer);
+typedef enum { CHOICE_NONE, CHOICE_DECLINED, CHOICE_PORTABLE } SavedChoice;
+
+static SavedChoice saved_choice(void) {
+    char *text = read_text(choice, 16);
+    SavedChoice value = CHOICE_NONE;
+    if (text && !strcmp(text, "declined"))
+        value = CHOICE_DECLINED;
+    else if (text && !strcmp(text, "portable"))
+        value = CHOICE_PORTABLE;
+    free(text);
+    return value;
+}
+
+static int remember_decline(void) {
+    return parents(choice, wcslen(parent) + 1, 1)
+        && (saved_choice() == CHOICE_DECLINED || write_new(choice, "declined"));
 }
 
 static void remove_parents(wchar_t *path, size_t start) {
@@ -396,7 +401,8 @@ const char *support_prepare(const wchar_t *program, const char *resources, const
     wchar_t *path = unpack_join(directory_path, "Content.index");
     wchar_t *root, *game_dir, *last;
     const wchar_t *play;
-    char *text, *prior;
+    char *text;
+    SavedChoice prior;
     int sibling_ok, installed_ok, ready;
     ContentAction action;
     free(directory_path);
@@ -428,10 +434,9 @@ const char *support_prepare(const wchar_t *program, const char *resources, const
     sibling_ok = matches(beside, 0);
     ready = parents(installed, wcslen(parent) + 1, 0);
     installed_ok = ready && matches(installed, 0);
-    prior = ready ? read_text(choice, 16) : NULL;
+    prior = ready ? saved_choice() : CHOICE_NONE;
     action = content_action(index_data.policy, sibling_ok, installed_ok,
-                            prior && !strcmp(prior, "portable"), prior && !strcmp(prior, "declined"));
-    free(prior);
+                            prior == CHOICE_PORTABLE, prior == CHOICE_DECLINED);
     if (action == CONTENT_MISSING)
         missing();
     play = action == PLAY_INSTALLED ? installed : beside;
@@ -439,7 +444,7 @@ const char *support_prepare(const wchar_t *program, const char *resources, const
         int answer = content_ask(index_data.bytes);
         if (answer == IDYES)
             action = INSTALL_NOW;
-        else if (answer == IDNO && !remember("declined"))
+        else if (answer == IDNO && !remember_decline())
             rominabox_launch_tell("We couldn't save your choice. The game files will stay here.");
         else if (answer == -1)
             rominabox_launch_refuse("We couldn't open the installation question. Please try again.");
@@ -449,7 +454,7 @@ const char *support_prepare(const wchar_t *program, const char *resources, const
             play = installed;
         else {
             if (index_data.policy == INSTALL_PROMPT)
-                remember("declined");
+                remember_decline();
             rominabox_launch_tell("The game files couldn't be moved. You can play with the Data folder here.");
         }
     }
@@ -460,10 +465,28 @@ const char *support_prepare(const wchar_t *program, const char *resources, const
     return selected;
 }
 
+/* Save the preference before moving the folder so that we can leave the
+ * installation intact if we cannot save it. On cancellation or failure
+ * undo only the change we made for this move. */
+static int make_portable(void) {
+    SavedChoice prior = saved_choice();
+    int reserved;
+    if (prior == CHOICE_DECLINED && !DeleteFileW(choice))
+        return 0;
+    reserved = prior != CHOICE_PORTABLE && write_new(choice, "portable");
+    if ((prior == CHOICE_PORTABLE || reserved) && (matches(beside, 0) || move_game(installed, beside, 0)))
+        return 1;
+    if (reserved && saved_choice() == CHOICE_PORTABLE)
+        DeleteFileW(choice);
+    if (prior == CHOICE_DECLINED)
+        remember_decline();
+    return 0;
+}
+
 void support_portable(void) {
     if (!installed || !parents(installed, wcslen(parent) + 1, 0))
         return;
-    if (!remember("portable") || (!matches(beside, 0) && !move_game(installed, beside, 0)))
+    if (!make_portable())
         rominabox_launch_tell("We couldn't make this game portable. Check that you can write beside the program and that the Data folder name is free.");
     else
         rominabox_launch_tell("The game is portable. Keep the Data folder beside the program when you move it.");
@@ -474,10 +497,6 @@ void support_uninstall(void) {
         return;
     if (!absent(installed) && (!matches(installed, 1) || !remove_verified(installed)))
         rominabox_launch_tell("Some installed game files didn't match or couldn't be removed. We left them in place.");
-    if (regular(choice)) {
-        char *value = read_text(choice, 16);
-        if (value && (!strcmp(value, "declined") || !strcmp(value, "portable")))
-            DeleteFileW(choice);
-        free(value);
-    }
+    if (saved_choice() != CHOICE_NONE)
+        DeleteFileW(choice);
 }
