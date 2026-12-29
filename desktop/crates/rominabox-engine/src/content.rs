@@ -974,6 +974,8 @@ fn validate_relative_content_path(path: &Path) -> Result<(), String> {
 }
 
 pub mod conversion;
+mod drop_selection;
+pub use drop_selection::{split_drop, DropSelection};
 mod groups;
 mod patched;
 pub mod textures;

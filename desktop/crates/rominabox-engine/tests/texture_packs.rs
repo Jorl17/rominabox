@@ -384,3 +384,127 @@ fn textures_reject_nonportable_ids_and_archives_for_loose_only_cores() {
         .unwrap_err()
         .contains("No matching"));
 }
+
+#[test]
+fn separate_the_pack_before_lookup_in_either_order_or_on_its_own() {
+    use rominabox_engine::content::split_drop;
+    let root = Scratch::dir("texture-drop");
+    let game = game(&root);
+    let pack = root.join("HD.zip");
+    archive(
+        &pack,
+        &[("SLUS-25012/replacements/aabbccdd-00001111.png", &png())],
+    );
+    let manual = root.join("Manual.zip");
+    archive(&manual, &[("1-2.png", &png()), ("notes.txt", b"Notes")]);
+    let patch = root.join("Disc 1.ips");
+    fs::write(&patch, b"PATCHEOF").unwrap();
+    let waiting = split_drop(std::slice::from_ref(&pack)).unwrap();
+    assert_eq!(
+        serde_json::to_value(waiting).unwrap(),
+        serde_json::json!({"rom":null, "texturePack":pack, "added":[]})
+    );
+    for paths in [
+        vec![game.clone(), pack.clone(), patch.clone(), manual.clone()],
+        vec![pack.clone(), game.clone(), patch.clone(), manual.clone()],
+        vec![game.clone(), patch.clone(), manual.clone(), pack.clone()],
+    ] {
+        let selection = split_drop(&paths).unwrap();
+        assert_eq!(selection.rom.as_ref(), Some(&game));
+        assert_eq!(selection.texture_pack.as_ref(), Some(&pack));
+        assert_eq!(selection.added, [patch.clone(), manual.clone()]);
+    }
+    let unchanged = split_drop(&[patch.clone(), manual.clone()]).unwrap();
+    assert_eq!(unchanged.rom, Some(patch));
+    assert_eq!(unchanged.added, [manual]);
+    assert!(unchanged.texture_pack.is_none());
+}
+
+#[test]
+fn recognise_unpacked_images_and_wrapped_archives_without_claiming_game_folders() {
+    use rominabox_engine::content::split_drop;
+    let root = Scratch::dir("texture-drop");
+    let loose = root.join("HD");
+    fs::create_dir_all(loose.join("UI")).unwrap();
+    fs::write(loose.join("UI/eeff-abc-r10001000-00000001.dds"), dds()).unwrap();
+    let zipped = root.join("More");
+    fs::create_dir(&zipped).unwrap();
+    archive(&zipped.join("Part.zip"), &[("3-00000023.dds", &dds())]);
+    for path in [&loose, &zipped] {
+        let drop = split_drop(std::slice::from_ref(path)).unwrap();
+        assert_eq!(drop.texture_pack.as_ref(), Some(path));
+        assert!(drop.rom.is_none());
+    }
+    assert!(split_drop(&[loose, zipped])
+        .unwrap_err()
+        .contains("one HD texture pack"));
+    game(&root);
+    let folder = root.to_path_buf();
+    let drop = split_drop(std::slice::from_ref(&folder)).unwrap();
+    assert_eq!(drop.rom, Some(folder));
+    assert!(drop.texture_pack.is_none());
+}
+
+#[test]
+fn ordinary_archives_and_inactive_texture_formats_remain_other_files() {
+    use rominabox_engine::content::split_drop;
+    let root = Scratch::dir("texture-drop");
+    let game = game(&root);
+    let docs = root.join("HD Textures.zip");
+    archive(
+        &docs,
+        &[("cover.png", &png()), ("aabbccdd-00001111.png", b"notes")],
+    );
+    let images = root.join("Images");
+    fs::create_dir(&images).unwrap();
+    fs::write(images.join("aabbccdd.png"), png()).unwrap();
+    fs::write(images.join("MY-GAME#12a4bcde#0#2_all.png"), png()).unwrap();
+    let drop = split_drop(&[game.clone(), docs.clone(), images.clone()]).unwrap();
+    assert_eq!(drop.rom, Some(game));
+    assert_eq!(drop.added, [docs, images]);
+    assert!(drop.texture_pack.is_none());
+}
+
+#[test]
+fn the_cli_combines_a_drop_with_chosen_options_and_checks_the_disc() {
+    use rominabox_engine::builder::{complete_export, complete_game};
+    use rominabox_engine::enhancements::Setting;
+    use serde_json::json;
+    let root = Scratch::dir("texture-drop");
+    let game = game(&root);
+    let pack = root.join("HD.zip");
+    let manual = root.join("Manual.zip");
+    archive(&pack, &[("abc-00000023.png", &png())]);
+    archive(&manual, &[("contents.txt", b"Notes")]);
+    let request = |first: &Path, added: &[PathBuf]| {
+        json!({
+            "rom": first, "system":"ps2", "title":"Test", "target":"windows",
+            "files":{"added":added, "leftOut":["fix.ips"]},
+            "enhancements":{"choices":{"resolution":"6"}}, "online":false,
+            "runtimeKit":root.join("kit"), "outputDir":root.join("out"), "coreCache":null
+        })
+        .as_object()
+        .unwrap()
+        .clone()
+    };
+    let project = complete_game(request(&pack, &[game.clone(), manual.clone()]))
+        .unwrap()
+        .request;
+    let export = complete_export(request(&game, &[manual.clone(), pack.clone()]))
+        .unwrap()
+        .request
+        .game;
+    for selected in [project, export] {
+        assert_eq!(selected.rom, game);
+        assert_eq!(selected.files.added, [manual.clone()]);
+        assert_eq!(selected.files.left_out, ["fix.ips"]);
+        assert_eq!(selected.enhancements.texture_pack.as_ref(), Some(&pack));
+        assert_eq!(selected.enhancements.choices[&Setting::Resolution], "6");
+    }
+    let missing = complete_game(request(&pack, &[])).err().unwrap();
+    assert!(missing.contains("Choose the game"), "{missing}");
+    let other = root.join("SLUS-25013.zip");
+    fs::copy(&pack, &other).unwrap();
+    let mismatch = complete_game(request(&game, &[other])).err().unwrap();
+    assert!(mismatch.contains("SLUS-25012"), "{mismatch}");
+}
