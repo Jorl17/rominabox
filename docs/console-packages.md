@@ -174,6 +174,9 @@ Never record a missing file by changing `enabled` to `planned`, because that hid
 
 Each profile is one JSON file, directly under the `controllers/` directory of the package that declares it. We read only the `.json` files there. `schemaVersion` is `1`. The `id` must differ from the id of every other profile.
 
+For a pad with the same button positions and bindings as another, set `"layoutFrom": "ps1"` (or the matching profile ID) and omit `controls` and `groups`. The source must declare its controls directly. Give the new profile its own name, presentation and device selection. For example, the DualShock 2 uses the PlayStation button layout with a different illustration and the standard joypad device.
+
+
 `retropad` is built into the catalog. Its presentation is generic, its name is `RetroPad`, and no package declares it. Do not declare it again: a file with the id `retropad` is `id.duplicate`, the same error as any other repeated profile id. Ten shipped consoles use it: both PC Engine packages, both WonderSwan packages, both Neo Geo Pocket packages, and the Atari 2600, 5200, 7800 and Lynx. We add it to the catalog once, so those consoles do not each declare a copy.
 
 The `presentation` of a profile is one of:

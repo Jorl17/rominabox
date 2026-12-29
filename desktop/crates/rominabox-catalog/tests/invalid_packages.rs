@@ -518,3 +518,25 @@ fn a_console_recommends_shipped_filters_for_every_game_and_for_pal_games() {
     let filters = catalog.console("tv").unwrap().console.recommended_filters.clone().unwrap();
     assert_eq!((filters.default, filters.pal), (vec!["crt".to_string(), "lcd".into()], vec!["pal-crt".to_string()]));
 }
+
+#[test]
+fn shared_button_layouts_need_a_complete_source_and_no_local_bindings() {
+    for (source, controls) in [
+        ("gone", vec![]),
+        ("pad", vec![]),
+        ("base", vec![button("b")]),
+    ] {
+        let (root, package) = one("handheld");
+        write_console(&package, &offering("handheld", "pad"));
+        write_profile(&package, &generic("base", vec![button("a")]));
+        let mut pad = generic("pad", controls);
+        pad["layoutFrom"] = json!(source);
+        write_profile(&package, &pad);
+        assert_has(
+            &reject(&root),
+            "controller.invalid_layout",
+            "handheld",
+            "pad.layoutFrom",
+        );
+    }
+}

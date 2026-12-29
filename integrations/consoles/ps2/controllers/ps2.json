@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "ps2",
+  "name": "DualShock 2",
+  "layoutFrom": "ps1",
+  "presentation": {
+    "kind": "illustrated",
+    "image": "controller-ps2.png"
+  },
+  "presentationOrder": 8
+}

@@ -123,6 +123,7 @@ impl Catalog {
             catalog.load_package(&directory, &mut problems);
         }
 
+        catalog.resolve_layouts(&mut problems);
         catalog.validate(&mut problems);
         filters::check(&catalog, root, &mut problems);
 
@@ -300,6 +301,7 @@ impl Catalog {
             presentation: Presentation::Generic,
             presentation_order: Some(u32::MAX - 1),
             core_device: None,
+            layout_from: None,
             controls: controls
                 .iter()
                 .map(|(id, label, key)| model::Control {
@@ -356,6 +358,45 @@ impl Catalog {
                     error,
                 )),
             }
+        }
+    }
+
+    /// Resolve a single reference to a complete layout after loading all packages.
+    /// This keeps the result independent of directory order and rules out cycles.
+    fn resolve_layouts(&mut self, problems: &mut Vec<Diagnostic>) {
+        let mut layouts = Vec::new();
+        for (id, (profile, path)) in &self.profiles {
+            let Some(source) = profile.layout_from.as_deref() else {
+                if profile.controls.is_empty() {
+                    problems.push(Diagnostic::new(
+                        "controller.empty_layout",
+                        package_name(path),
+                        format!("{id}.controls"),
+                        "declare the controls or choose a layout with layoutFrom",
+                    ));
+                }
+                continue;
+            };
+            let base = self
+                .profile(source)
+                .filter(|base| base.layout_from.is_none());
+            if let Some(base) =
+                base.filter(|_| profile.controls.is_empty() && profile.groups.is_empty())
+            {
+                layouts.push((id.clone(), base.controls.clone(), base.groups.clone()));
+            } else {
+                problems.push(Diagnostic::new(
+                    "controller.invalid_layout",
+                    package_name(path),
+                    format!("{id}.layoutFrom"),
+                    "choose a profile with its own controls and omit controls and groups here",
+                ));
+            }
+        }
+        for (id, controls, groups) in layouts {
+            let (profile, _) = self.profiles.get_mut(&id).unwrap();
+            profile.controls = controls;
+            profile.groups = groups;
         }
     }
 

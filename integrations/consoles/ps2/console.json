@@ -38,9 +38,9 @@
     }
   ],
   "controllers": {
-    "default": "ps1",
+    "default": "ps2",
     "variants": [
-      "ps1"
+      "ps2"
     ]
   },
   "support": {

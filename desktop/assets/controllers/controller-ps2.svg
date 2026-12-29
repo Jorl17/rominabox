@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="960" height="380" viewBox="0 0 960 380">
+  <title>DualShock 2</title>
+  <defs>
+    <g id="shoulder" stroke="#101115" stroke-width="5">
+      <rect x="-32" y="23" width="64" height="42" rx="16" fill="#52535b"/>
+      <path d="M-41 77 L-36 47 C-34 31 34 31 36 47 L41 77 Z" fill="#35363c"/>
+    </g>
+    <path id="well" fill="#303138" d="M-23-54 Q-23-60-17-60 H17 Q23-60 23-54 V-23 H54
+      Q60-23 60-17 V17 Q60 23 54 23 H23 V54 Q23 60 17 60 H-17 Q-23 60-23 54
+      V23 H-54 Q-60 23-60 17 V-17 Q-60-23-54-23 H-23 Z"/>
+    <path id="direction" fill="#17181d" stroke="#090a0d" stroke-width="1.5"
+          d="M-12-37 Q-12-40-9-40 H9 Q12-40 12-37 V-21 L2-13 Q0-11-2-13 L-12-21 Z"/>
+    <circle id="button" r="18" fill="#191a20" stroke="#0c0d10" stroke-width="2"/>
+    <g id="stick">
+      <circle r="41" fill="#15161b"/>
+      <circle r="35.5" fill="#28292e" stroke="#55565b" stroke-width="2.5"/>
+      <circle r="30" fill="#323339"/>
+    </g>
+  </defs>
+  <use xlink:href="#shoulder" x="323"/>
+  <use xlink:href="#shoulder" x="630"/>
+  <path fill="#3c3d44" stroke="#0a0b0e" stroke-width="7" stroke-linejoin="round"
+        d="M324 87 H631 Q701 87 714 146 L738 293 C747 345 666 376 640 325
+        L598 249 H358 L316 325 C290 376 209 345 218 293 L241 146 Q254 87 324 87 Z"/>
+  <path fill="#414249" stroke="#101115" stroke-width="3.5"
+        d="M350 226 A83 83 0 1 1 402 176 A53 53 0 1 1 350 226 Z
+           M605 226 A83 83 0 1 0 553 176 A53 53 0 1 0 605 226 Z"/>
+  <g transform="translate(323 147)">
+    <use xlink:href="#well"/>
+    <use xlink:href="#direction"/>
+    <use xlink:href="#direction" transform="rotate(90)"/>
+    <use xlink:href="#direction" transform="rotate(180)"/>
+    <use xlink:href="#direction" transform="rotate(270)"/>
+  </g>
+  <use xlink:href="#well" x="632" y="148"/>
+  <use xlink:href="#button" x="632" y="110"/>
+  <use xlink:href="#button" x="670" y="148"/>
+  <use xlink:href="#button" x="632" y="186"/>
+  <use xlink:href="#button" x="594" y="148"/>
+  <g fill="none" stroke-width="2.6" stroke-linejoin="round">
+    <path stroke="#57c5a6" d="M632 99.5 L643 118 H621 Z"/>
+    <circle stroke="#f46c72" cx="670" cy="148" r="10.5"/>
+    <path stroke="#89a8ed" d="M624 178 L640 194 M640 178 L624 194"/>
+    <rect stroke="#e995bd" x="585" y="139" width="18" height="18"/>
+  </g>
+  <g fill="#191a1f" stroke="#0c0d10" stroke-width="1.5">
+    <rect x="418" y="149" width="24" height="14" rx="1.5"/>
+    <path d="M512 151 Q512 148 515 149 L532 155 Q535 156 532 158 L515 163 Q512 164 512 161 Z"/>
+    <rect x="465" y="197" width="25" height="14" rx="2"/>
+  </g>
+  <rect x="471" y="217" width="13" height="4" rx="1" fill="#f45343"/>
+  <use xlink:href="#stick" x="402" y="228"/>
+  <use xlink:href="#stick" x="553" y="228"/>
+</svg>

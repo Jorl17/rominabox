@@ -209,6 +209,15 @@ pub struct ControllerProfile {
         skip_serializing_if = "Option::is_none"
     )]
     pub core_device: Option<u32>,
+    /// Reuse bindings, stick groups and anchors independently of the illustration
+    /// and the device number in the selected core.
+    #[serde(
+        default,
+        rename = "layoutFrom",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub layout_from: Option<String>,
+    #[serde(default)]
     pub controls: Vec<Control>,
     /// Every group a control names, by that name, and nothing else.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

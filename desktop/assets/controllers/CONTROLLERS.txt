@@ -38,8 +38,9 @@ compatible controls; functional button labels (A/B/C, 1/2, etc.) are retained.
 controller-gameboy.png / .svg
 controller-gba.png / .svg            (Game Boy Advance)
 controller-gamegear.png / .svg       (Game Gear)
+controller-ps2.png / .svg            (DualShock 2)
 
-These three were drawn for this project. No third-party artwork.
+These four were drawn for this project. No third-party artwork.
 
 ES-DE's resources/graphics/controllers/ has no Game Boy, Game Boy Advance or
 Game Gear — that directory is gamepads, not the handheld body — so there was
