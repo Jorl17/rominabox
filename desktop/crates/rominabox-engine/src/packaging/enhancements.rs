@@ -82,6 +82,9 @@ fn converter() -> Option<PathBuf> {
     let executable = std::env::current_exe().ok()?;
     let bin = executable.parent()?;
     let mut roots = vec![bin.join("authoring-tools")];
+    if bin.file_name() == Some(std::ffi::OsStr::new("bin")) {
+        roots.push(bin.parent()?.join("authoring-tools"));
+    }
     if cfg!(target_os = "macos") {
         roots.push(bin.join("../Resources/authoring-tools"));
     }
@@ -116,36 +119,23 @@ pub(super) fn stage(
     cancelled: &AtomicBool,
     progress: &mut impl FnMut(ExportProgress),
 ) -> Result<ContentSet, ExportError> {
-    if request.game.target == ExportTarget::Windows
-        && request.game.windows_content.layout == ContentLayout::Automatic
-        && !profile.conversion.is_empty()
-    {
-        if let Some(plan) = Conversion::plan(&content, &profile.conversion)? {
-            let staged = app_files::tree_size(app)?;
-            let available = allowance(windows_pack::PROGRAM_LIMIT, staged);
-            if needs_conversion(&request.game.rom, available)? {
-                if let Some(tool) = converter() {
-                    if plan.estimated_bytes()? <= available {
-                        let converted = plan.convert(
-                            &tool,
-                            app.parent().unwrap(),
-                            available,
-                            cancelled,
-                            |fraction| {
-                                emit(
-                                    progress,
-                                    ExportStage::Stage,
-                                    0.56 + fraction * 0.10,
-                                    "Compressing and checking the disc",
-                                )
-                            },
-                        )?;
-                        if let Some(game) = converted {
-                            content = game;
-                        }
-                    }
-                }
-            }
+    if let Some((tool, plan, available)) = conversion(request, profile, &content, app)? {
+        let converted = plan.convert(
+            &tool,
+            app.parent().unwrap(),
+            available,
+            cancelled,
+            |fraction| {
+                emit(
+                    progress,
+                    ExportStage::Stage,
+                    0.56 + fraction * 0.10,
+                    "Compressing and checking the disc",
+                )
+            },
+        )?;
+        if let Some(game) = converted {
+            content = game;
         }
     }
     for file in &content.files {
@@ -155,11 +145,30 @@ pub(super) fn stage(
     Ok(content)
 }
 
-fn needs_conversion(entry: &Path, available: u64) -> Result<bool, ExportError> {
-    let bytes = fs::metadata(entry)
-        .map_err(|e| ExportError::io(ErrorStage::Stage, entry, e))?
-        .len();
-    Ok(bytes > available && available > 0)
+fn conversion(
+    request: &ExportRequest,
+    profile: &Profile,
+    content: &ContentSet,
+    app: &Path,
+) -> Result<Option<(PathBuf, Conversion, u64)>, ExportError> {
+    if request.game.target != ExportTarget::Windows
+        || request.game.windows_content.layout != ContentLayout::Automatic
+        || profile.conversion.is_empty()
+    {
+        return Ok(None);
+    }
+    let Some(tool) = converter() else {
+        return Ok(None);
+    };
+    let Some(plan) = Conversion::plan(content, &profile.conversion)? else {
+        return Ok(None);
+    };
+    let available = allowance(windows_pack::PROGRAM_LIMIT, app_files::tree_size(app)?);
+    Ok(needs_conversion(&plan, available)?.then_some((tool, plan, available)))
+}
+
+fn needs_conversion(plan: &Conversion, available: u64) -> Result<bool, ExportError> {
+    Ok(available > 0 && plan.source_bytes() > available && plan.estimated_bytes()? <= available)
 }
 
 #[cfg(test)]
@@ -181,10 +190,13 @@ mod tests {
         let plan = Conversion::plan(&content, &[DiscFormat::CdCue])
             .unwrap()
             .unwrap();
+        assert!(!needs_conversion(&plan, 2352 * 400).unwrap());
+        assert!(!needs_conversion(&plan, 0).unwrap());
+        assert!(!needs_conversion(&plan, 100).unwrap());
         let space = 500_000;
         assert!(plan.estimated_bytes().unwrap() < space);
         assert!(
-            needs_conversion(&cue, space).unwrap(),
+            needs_conversion(&plan, space).unwrap(),
             "the track exceeds available space"
         );
     }

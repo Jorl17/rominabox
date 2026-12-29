@@ -114,6 +114,11 @@ impl Conversion {
         }))
     }
 
+    /// Bytes in the disc itself, excluding a separate track description.
+    pub(crate) fn source_bytes(&self) -> u64 {
+        self.bytes
+    }
+
     /// Estimate space before starting chdman. Compress at most 3 MiB in
     /// independently deflated samples, one hunk per region of the image.
     /// Include extra space for the map and for variation across regions.
