@@ -107,6 +107,13 @@ pub fn collect_with(
     system_id: Option<&str>,
     choices: &GameFiles,
 ) -> Result<ContentSet, String> {
+    collect_inputs(entrypoint, system_id, choices, None)
+}
+
+fn collect_inputs(
+    entrypoint: &Path, system_id: Option<&str>, choices: &GameFiles,
+    candidates: Option<&mut Vec<PathBuf>>,
+) -> Result<ContentSet, String> {
     if !entrypoint.is_file() {
         return Err(format!(
             "game content does not exist or is not a regular file: {}",
@@ -160,14 +167,14 @@ pub fn collect_with(
         _ => 1,
     };
     let playstation = matches!(systems.as_slice(), [system] if system.id == "ps1");
-    let staged = patched::patch_game_files(
-        &root,
-        &entrypoint,
-        sheet_parser(&extension, &systems),
-        playstation,
-        choices,
-        &mut files,
-    )?;
+    let staged = if let Some(paths) = candidates {
+        *paths = patched::for_size(&root, choices, &files);
+        patched::Staged::default()
+    } else {
+        patched::patch_game_files(
+            &root, &entrypoint, sheet_parser(&extension, &systems), playstation, choices, &mut files,
+        )?
+    };
     // We start a compressed disc written out as tracks from its sheet.
     let entrypoint = match files.first().map(|game| &game.staging) {
         Some(Staging::Unpacked(unpacked)) => entry_relative.with_file_name(&unpacked.disc.sheet_name),
@@ -979,6 +986,7 @@ pub use drop_selection::{split_drop, DropSelection};
 mod groups;
 mod patched;
 pub mod textures;
+pub(crate) use patched::collect_for_size;
 pub use patched::{CompressedPatches, Unpacked};
 #[cfg(test)]
 mod tests;

@@ -172,42 +172,77 @@ pub(super) fn compressed(path: &Path) -> bool {
     matches!(ext.to_ascii_lowercase().as_str(), "chd" | "zip" | "7z" | "gz" | "zst" | "rvz" | "cso")
 }
 
-/// Count the launcher, all staged files, index entries, frame overhead and
-/// dialog assets. For marginal exports only, sample large raw files. Using the
-/// least compressible sample and reserving extra space favours a Data folder.
+/// Estimate the program size from the launcher and the files we would
+/// pack. Use the same margins and sampling before and after staging.
+pub(super) struct ProgramBudget {
+    staged: u64,
+    total: u64,
+    samples: Vec<(u64, PathBuf)>,
+}
+
+impl ProgramBudget {
+    pub(super) fn new(launcher: u64) -> Self {
+        Self {
+            staged: launcher,
+            total: launcher.saturating_add((DIALOG_FONT.len() + DIALOG_LOGO.len()) as u64 + 4096),
+            samples: Vec::new(),
+        }
+    }
+
+    pub(super) fn staged(&self) -> u64 {
+        self.staged
+    }
+
+    pub(super) fn reserve(&mut self, size: u64, name_bytes: usize) {
+        self.staged = self.staged.saturating_add(size);
+        self.total = self.total.saturating_add(size)
+            .saturating_add(size / 128 + name_bytes as u64 + 160);
+    }
+
+    pub(super) fn file(&mut self, path: &Path, name_bytes: usize) -> Result<(), ExportError> {
+        let size = fs::metadata(path).map_err(failed(path))?.len();
+        self.reserve(size, name_bytes);
+        if size >= 64 << 20 && !compressed(path) {
+            self.samples.push((size, path.to_owned()));
+        }
+        Ok(())
+    }
+
+    pub(super) fn fits(self, limit: u64, cancelled: &AtomicBool) -> Result<bool, ExportError> {
+        let budget = limit.saturating_sub(limit / 20);
+        let mut total = self.total;
+        if total <= budget {
+            return Ok(true);
+        }
+        if total > limit.saturating_mul(2) {
+            return Ok(false);
+        }
+        // Sample only marginal exports. Use the least compressible sample
+        // and leave more space for the parts we didn't read.
+        let budget = budget.saturating_sub(limit / 20);
+        for (size, path) in self.samples {
+            super::check_cancelled(cancelled)?;
+            let estimate = sampled_size(&path, size, cancelled)?;
+            total -= size.saturating_sub(estimate);
+            if total <= budget {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
 pub(super) fn fits(
     app: &Path,
     launcher: &Path,
     limit: u64,
     cancelled: &AtomicBool,
 ) -> Result<bool, ExportError> {
-    let mut budget = limit.saturating_sub(limit / 20);
-    let mut total = fs::metadata(launcher).map_err(failed(launcher))?.len()
-        + (DIALOG_FONT.len() + DIALOG_LOGO.len()) as u64 + 4096;
-    let mut samples = Vec::new();
+    let mut budget = ProgramBudget::new(fs::metadata(launcher).map_err(failed(launcher))?.len());
     for (name, path) in files(app, launcher).map_err(failed(app))? {
-        let size = fs::metadata(&path).map_err(failed(&path))?.len();
-        total = total.saturating_add(size + size / 128 + name.len() as u64 + 160);
-        if size >= 64 << 20 && !compressed(&path) {
-            samples.push((size, path));
-        }
+        budget.file(&path, name.len())?;
     }
-    if total <= budget {
-        return Ok(true);
-    }
-    if total > limit.saturating_mul(2) {
-        return Ok(false);
-    }
-    budget = budget.saturating_sub(limit / 20);
-    for (size, path) in samples {
-        super::check_cancelled(cancelled)?;
-        let estimate = sampled_size(&path, size, cancelled)?;
-        total -= size.saturating_sub(estimate);
-        if total <= budget {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    budget.fits(limit, cancelled)
 }
 
 fn sampled_size(path: &Path, size: u64, cancelled: &AtomicBool) -> Result<u64, ExportError> {

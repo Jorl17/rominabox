@@ -18,6 +18,8 @@ mod launch_plan;
 mod legal;
 mod macos;
 mod macos_minimum;
+mod preflight;
+pub use preflight::expected_folder;
 pub(crate) mod recipe;
 mod slices;
 pub(crate) mod supporting;
