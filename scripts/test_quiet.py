@@ -238,13 +238,15 @@ def content_check() -> None:
     """Check folder selection on a host without Windows."""
     toolchain.activate()
     with scratch.scratch("rominabox-index-") as made:
-        binary = toolchain.executable(Path(made) / "content-index")
-        subprocess.run(
-            [toolchain.describe()["cc"], "-std=gnu99",
-             str(ROOT / "scripts/native_runtime/test_content_index.c"), "-o", str(binary)],
-            check=True,
-        )
-        subprocess.run([str(binary)], check=True)
+        for name in ("content_index", "card_layout"):
+            binary = toolchain.executable(Path(made) / name)
+            subprocess.run(
+                [toolchain.describe()["cc"], "-std=gnu99",
+                 str(ROOT / f"scripts/native_runtime/test_{name}.c"), "-o", str(binary)],
+                check=True,
+            )
+            subprocess.run([str(binary)], check=True)
+
 
 
 def main() -> int:
