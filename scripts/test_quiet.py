@@ -234,8 +234,22 @@ def window_size_check() -> None:
         subprocess.run([str(binary)], check=True)
 
 
+def content_check() -> None:
+    """Check folder selection on a host without Windows."""
+    toolchain.activate()
+    with scratch.scratch("rominabox-index-") as made:
+        binary = toolchain.executable(Path(made) / "content-index")
+        subprocess.run(
+            [toolchain.describe()["cc"], "-std=gnu99",
+             str(ROOT / "scripts/native_runtime/test_content_index.c"), "-o", str(binary)],
+            check=True,
+        )
+        subprocess.run([str(binary)], check=True)
+
+
 def main() -> int:
     window_size_check()
+    content_check()
     failures = decision_check()
     if not failures:
         failures.extend(plan_check())

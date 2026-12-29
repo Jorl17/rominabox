@@ -22,6 +22,7 @@
 #include "../portable_fs.h"
 #include "pad_relay.h"
 #include "unpack.h"
+#include "supporting.h"
 #include "../../../../vendor/retroarch/rominabox_game_data.h"
 #include "../../../../vendor/retroarch/rominabox_launch.h"
 
@@ -218,6 +219,8 @@ static void append_argument(wchar_t **line, size_t *length, size_t *capacity, co
  * pass the values known only outside in these. */
 static const wchar_t outside_user_data[] = L"ROMINABOX_OUTSIDE_USER_DATA";
 /* The program that the person opened, also started from a taskbar pin. */
+static const wchar_t outside_content[] = L"ROMINABOX_OUTSIDE_CONTENT";
+static const char *content_root;
 static const wchar_t outside_program[] = L"ROMINABOX_OUTSIDE_PROGRAM";
 /* internetClient, the capability to open connections to the internet. */
 static const wchar_t internet_client[] = L"S-1-15-3-1";
@@ -293,6 +296,8 @@ static void let_sandbox(PSID sid, const char *folder, DWORD rights) {
                               &descriptor) != ERROR_SUCCESS)
         rominabox_launch_die("could not read who may open the game's files");
     if (!allowed(acl, sid, rights)) {
+        if (folder == content_root && !support_can_grant(path))
+            rominabox_launch_refuse("We couldn't allow access to the game files. Check that the Data folder contains the original files without links.");
         entry.grfAccessPermissions = rights;
         entry.grfAccessMode = GRANT_ACCESS;
         entry.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
@@ -301,8 +306,11 @@ static void let_sandbox(PSID sid, const char *folder, DWORD rights) {
         entry.Trustee.ptstrName = (LPWSTR)sid;
         if (SetEntriesInAclW(1, &entry, acl, &granted) != ERROR_SUCCESS
             || SetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, granted,
-                                     NULL) != ERROR_SUCCESS)
+                                     NULL) != ERROR_SUCCESS) {
+            if (folder == content_root)
+                rominabox_launch_refuse("Windows couldn't give the game access to its files. Move the program and Data folder to a folder you can change and try again.");
             rominabox_launch_die("could not let the game's sandbox open its files");
+        }
         LocalFree(granted);
     }
     LocalFree(descriptor);
@@ -372,6 +380,12 @@ static int start_in_sandbox(const char *folder, const LaunchGame *game, int *res
     game_program(program, sizeof program / sizeof program[0]);
     capabilities.AppContainerSid = sandbox_of(game);
     let_sandbox(capabilities.AppContainerSid, folder, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE);
+    if (content_root) {
+        wchar_t *content = wide(content_root);
+        let_sandbox(capabilities.AppContainerSid, content_root, FILE_GENERIC_READ);
+        SetEnvironmentVariableW(outside_content, content);
+        free(content);
+    }
     /* The data folder of a game exported in the older layout, outside a
      * sandbox, read only, so that we can copy it on the first launch inside,
      * as a Mac game may read its old folder in the real home. */
@@ -474,8 +488,14 @@ static void forget_if_asked(const LaunchGame *game) {
     if (container)
         container_utf8 = utf8(container);
     rominabox_game_data_folder(game, container_utf8 ? container_utf8 : user_data, data, sizeof data);
+    rominabox_launch_join(marker, sizeof marker, data, RIB_PORTABLE_MARKER);
+    if (content_root && fs_exists(marker)) {
+        fs_remove(marker);
+        support_portable();
+    }
     rominabox_launch_join(marker, sizeof marker, data, RIB_FORGET_MARKER);
     if (fs_exists(marker)) {
+        support_uninstall();
         if (game->sandbox) {
             DeleteAppContainerProfile(wide_name);
             /* The sandbox's folder, if anything is left of it. It is the folder
@@ -547,6 +567,7 @@ static int run(char *accounts_root, char *previous_user_data) {
     rominabox_launch_join(resources, sizeof resources, folder, part_Resources);
     rominabox_launch_join(player, sizeof player, folder, part_Player);
     places.resources = resources;
+    places.content_root = content_root ? content_root : from_outside(outside_content);
     places.core = core_Windows;
     places.user_data = user_data;
     places.accounts_root = accounts_root;
@@ -670,10 +691,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
                     !rominabox_launch_is_quiet(getenv(RIB_ENV_QUIET)),
                     unpacked_folder, sizeof unpacked_folder, unpacked_program,
                     sizeof unpacked_program / sizeof unpacked_program[0]);
-        free(user_data);
         game_folder(folder, sizeof folder);
         rominabox_launch_join(resources, sizeof resources, folder, part_Resources);
         rominabox_read_game(resources, &game);
+        SetEnvironmentVariableW(outside_content, NULL);
+        SetEnvironmentVariableW(L"" RIB_ENV_INSTALLED, NULL);
+        content_root = support_prepare(self, resources, user_data, game.identity);
+        free(user_data);
         {
             int code;
             int restart;

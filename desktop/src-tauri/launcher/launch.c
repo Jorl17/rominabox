@@ -952,7 +952,12 @@ void rominabox_prepare_launch(const LaunchPlaces *places, Launch *launch) {
     set_variable(launch, "LIBRETRO_VIDEO_SHADER_DIRECTORY", NULL);
 
     join_path(core_path, sizeof core_path, resources, places->core);
-    join_path(content_path, sizeof content_path, resources, content);
+    if (places->content_root) {
+        if (strncmp(content, "content", 7) || !rominabox_path_is_separator(content[7]) || !stays_inside(content + 8))
+            die("invalid game file location");
+        join_path(content_path, sizeof content_path, places->content_root, content + 8);
+    } else
+        join_path(content_path, sizeof content_path, resources, content);
     add_argument(launch, "--config");
     add_argument(launch, launch->config_path);
     add_argument(launch, "--libretro");

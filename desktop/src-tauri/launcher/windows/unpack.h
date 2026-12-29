@@ -6,7 +6,15 @@
 #define ROMINABOX_UNPACK_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include <wchar.h>
+
+/* Join a UTF-8 relative name to a Windows folder. Free the result after use. */
+wchar_t *unpack_join(const wchar_t *folder, const char *relative);
+int unpack_matches(const wchar_t *path, uint64_t size, int whole, const unsigned char expected[32]);
+typedef int (*UnpackProgress)(uint64_t done, uint64_t total);
+int unpack_verify(const wchar_t *path, uint64_t size, int whole, const unsigned char expected[32],
+                  UnpackProgress progress, uint64_t completed, uint64_t total);
 
 /* When `self`, this program, contains its game, make sure the game is
  * unpacked under `local_app_data`, with the unpacking dialog shown during

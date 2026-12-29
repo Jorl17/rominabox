@@ -26,6 +26,8 @@
 typedef struct {
     /* The app's own files: the plan, the core, the menu. */
     const char *resources;
+    /* For external game files we resolve the content directory before entering the sandbox. */
+    const char *content_root;
     /* The core among them, with this platform's library naming. */
     const char *core;
     /* The per-user application data folder the plan's $user_data stands

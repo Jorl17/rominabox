@@ -237,7 +237,7 @@ static const wchar_t *ordinary(const wchar_t *path) {
     return wcsncmp(path, L"\\\\?\\", 4) == 0 ? path + 4 : path;
 }
 
-static wchar_t *joined(const wchar_t *folder, const char *relative) {
+wchar_t *unpack_join(const wchar_t *folder, const char *relative) {
     wchar_t *tail = to_wide(relative);
     size_t length = wcslen(folder) + 1 + wcslen(tail) + 1;
     wchar_t *path = malloc(length * sizeof *path);
@@ -253,7 +253,12 @@ static wchar_t *joined(const wchar_t *folder, const char *relative) {
 
 /* Whether the file at `path` is `size` bytes whose hash is `expected`: all
  * of it, or its first and last 64 KB. */
-static int holds(const wchar_t *path, uint64_t size, int whole, const unsigned char expected[32]) {
+int unpack_matches(const wchar_t *path, uint64_t size, int whole, const unsigned char expected[32]) {
+    return unpack_verify(path, size, whole, expected, NULL, 0, 0);
+}
+
+int unpack_verify(const wchar_t *path, uint64_t size, int whole, const unsigned char expected[32],
+                  UnpackProgress progress, uint64_t completed, uint64_t total) {
     WIN32_FILE_ATTRIBUTE_DATA facts;
     HANDLE file;
     Sha sha;
@@ -280,6 +285,8 @@ static int holds(const wchar_t *path, uint64_t size, int whole, const unsigned c
             same = ReadFile(file, buffer, want, &got_bytes, NULL) && got_bytes == want;
             sha_add(&sha, buffer, got_bytes);
             left -= got_bytes;
+            if (progress && !progress(completed + size - left, total))
+                same = 0;
         }
     } else {
         DWORD head = size < END_BYTES ? (DWORD)size : END_BYTES;
@@ -300,13 +307,13 @@ static int holds(const wchar_t *path, uint64_t size, int whole, const unsigned c
 
 /* Whether `folder` contains the whole game, as listed in the pack. */
 static int unpacked(const wchar_t *folder, const Pack *pack) {
-    wchar_t *program = joined(folder, pack->program);
-    int whole = holds(program, pack->head_size, 1, pack->head_hash);
+    wchar_t *program = unpack_join(folder, pack->program);
+    int whole = unpack_matches(program, pack->head_size, 1, pack->head_hash);
     free(program);
     for (uint32_t index = 0; whole && index < pack->count; index++) {
         const Entry *entry = &pack->entries[index];
-        wchar_t *path = joined(folder, entry->path);
-        whole = holds(path, entry->size, entry->read_whole, entry->read_whole ? entry->whole : entry->ends);
+        wchar_t *path = unpack_join(folder, entry->path);
+        whole = unpack_matches(path, entry->size, entry->read_whole, entry->read_whole ? entry->whole : entry->ends);
         free(path);
     }
     return whole;
@@ -371,7 +378,7 @@ static void write_all(HANDLE file, const void *bytes, size_t size) {
 
 /* The launcher: the bytes of this program before the pack. */
 static void unpack_program(HANDLE self, const Pack *pack, const wchar_t *folder, Progress *progress) {
-    wchar_t *path = joined(folder, pack->program);
+    wchar_t *path = unpack_join(folder, pack->program);
     HANDLE out = create(folder, path);
     unsigned char *buffer = malloc(CHUNK);
     unsigned char got[32];
@@ -397,7 +404,7 @@ static void unpack_program(HANDLE self, const Pack *pack, const wchar_t *folder,
 
 static void unpack_file(HANDLE self, ZSTD_DCtx *context, const Entry *entry, const wchar_t *folder,
                         Progress *progress) {
-    wchar_t *path = joined(folder, entry->path);
+    wchar_t *path = unpack_join(folder, entry->path);
     HANDLE out = create(folder, path);
     unsigned char *in_bytes = malloc(CHUNK);
     unsigned char *out_bytes = malloc(CHUNK);
@@ -557,7 +564,7 @@ int unpack_game(const wchar_t *self, const char *local_app_data, int shown, char
         root = long_form(given);
         free(given);
     }
-    target = joined(root, pack.runtime);
+    target = unpack_join(root, pack.runtime);
 
     if (!unpacked(target, &pack)) {
         wchar_t aside[32768];
@@ -614,7 +621,7 @@ int unpack_game(const wchar_t *self, const char *local_app_data, int shown, char
     if (size <= 0 || (size_t)size > folder_cap)
         rominabox_launch_die("a path does not fit");
     WideCharToMultiByte(CP_UTF8, 0, ordinary(target), -1, folder, size, NULL, NULL);
-    launcher = joined(target, pack.program);
+    launcher = unpack_join(target, pack.program);
     if (wcslen(ordinary(launcher)) + 1 > program_cap)
         rominabox_launch_die("a path does not fit");
     wcscpy(program, ordinary(launcher));
