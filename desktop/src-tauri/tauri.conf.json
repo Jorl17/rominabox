@@ -45,6 +45,7 @@
       "resources/preview/": "preview/",
       "resources/menu-previews/": "menu-previews/",
       "resources/bin/": "bin/",
+      "resources/authoring-tools/": "authoring-tools/",
       "../../licenses/": "licenses/"
     },
     "windows": {

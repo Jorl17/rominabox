@@ -120,6 +120,7 @@ jobs:
         run: |
           uv run python scripts/build_builder.py $MAC_PROCESSORS
           mkdir -p release/installers
+          cp work/build-chdman/chdman-*-source.zip release/installers/
       - name: Collect the Windows installer
         if: matrix.platform == 'windows'
         run: cp desktop/target/release/bundle/nsis/*-setup.exe release/installers/

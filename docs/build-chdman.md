@@ -31,15 +31,21 @@ extract generated CD and DVD images and compare every byte.
 
 ## Distribution
 
-Call `build_chdman.prepare(destination, target)` with the platform of the
-**builder**, even when preparing games for another platform. Include the
-returned executable (`chdman` or `chdman.exe`) and `chdman-LICENSE.txt`
-together in the builder. Keep both out of player templates and exported
-games. No system installation of chdman is necessary.
+With `scripts/build_builder.py` we compile chdman for the **builder**,
+even when preparing games for another platform. We install the program
+and `chdman-LICENSE.txt` in `authoring-tools/` beside `bin/`, under
+`Contents/Resources/` on macOS and in the installation folder on Windows.
+Both the app and the command line use this copy. No system installation
+of chdman is necessary. We skip the converter with `--compile-only` and
+keep it out of the player templates and exported games.
 
 Distribute `work/build-chdman/chdman-0.289-<target>-source.zip` alongside
 the corresponding builder release. It contains the source and headers
 used for that target, the CMake recipe, rebuild instructions, upstream
 credits and [licence texts](https://github.com/mamedev/mame/blob/mame0289/COPYING).
+For a universal builder made with `--merge-universal`, include both
+the `macos-arm64` and `macos-x86_64` source archives. We collect those
+archives with the installers in the release workflow.
+
 When updating the source pin, review the per-file licences and codec
 notices and rebuild the converter for each platform.

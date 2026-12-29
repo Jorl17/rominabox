@@ -14,6 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import build_chdman
 from build_builder import PROGRAM
 
 
@@ -22,6 +23,7 @@ def extract_and_check(installer: Path, folder: Path) -> None:
     if not shutil.which("7zz"):
         raise SystemExit("Install sevenzip with Homebrew to check the Windows installer.")
     subprocess.run(["7zz", "x", "-y", "-bso0", f"-o{folder}", str(installer)], check=True)
+    build_chdman.bundled(folder, "windows-x86_64")
     release = installer.parents[2]
     for name in (f"{PROGRAM}.exe", "rominabox-cli.exe"):
         installed = folder / name

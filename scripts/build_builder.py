@@ -1,6 +1,6 @@
 """Build the builder: the ROM-in-a-Box authoring app, with its runtime kit,
-its menu preview renderer and its command line inside. We only build here,
-and never start the builder or an emulator.
+its menu preview renderer, its disc converter and its command line inside.
+We only build here and never start the builder or an emulator.
 
     uv run python scripts/build_builder.py
     uv run python scripts/build_builder.py --mac x86_64      # or arm64, or universal
@@ -250,6 +250,10 @@ def main() -> int:
             raise SystemExit(f"prepare the menu preview renderer first: no {renderer}")
         # We stage the assets of the kit the same way for every platform.
         kit_assets.stage(KIT)
+        # Match the processor of the builder when converting a disc, even
+        # when the author exports a game for another platform.
+        builder_target = f"macos-{arguments[1]}" if processors else target
+        build_chdman.prepare(RESOURCES / "authoring-tools", builder_target)
 
     built = cargo_output()
     writable(RESOURCES)

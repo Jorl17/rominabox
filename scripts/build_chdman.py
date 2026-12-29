@@ -70,6 +70,25 @@ def extract() -> None:
     stamp.write_text(SHA256)
 
 
+def program_name(target: str) -> str:
+    """The executable to install for the platform of the builder."""
+    return "chdman.exe" if nb.is_windows(target) else "chdman"
+
+
+def bundled(resources: Path, target: str) -> Path:
+    """Check the converter and its notices inside a builder or installer."""
+    folder = resources / "authoring-tools"
+    program = folder / program_name(target)
+    notice = folder / NOTICE
+    if not program.is_file() or not program.stat().st_size or (nb.is_macos(target) and not os.access(program, os.X_OK)):
+        raise SystemExit(f"Missing or unusable disc converter in {folder}")
+    if not notice.is_file() or not notice.read_text(encoding="utf-8").startswith(PROVENANCE + "\n\nsrc/"):
+        raise SystemExit(f"Missing or outdated chdman credits in {folder}")
+    if any((resources / "runtime").rglob("chdman*")):
+        raise SystemExit("Remove the authoring tools from the game runtime kit.")
+    return program
+
+
 def build_slice(target: str, jobs: int) -> tuple[Path, set[Path]]:
     folder = BUILD / target
     env = nb.build_environment(target)
@@ -90,7 +109,7 @@ def build_slice(target: str, jobs: int) -> tuple[Path, set[Path]]:
                 files.add(path.relative_to(SOURCE))
     if Path("src/tools/chdman.cpp") not in files:
         raise SystemExit("Cannot identify the chdman sources for this build.")
-    program = folder / ("chdman.exe" if nb.is_windows(target) else "chdman")
+    program = folder / program_name(target)
     foreign = nb.foreign_imports(program, target, env)
     if foreign:
         raise SystemExit(f"Non-system dependency in chdman for {target}: {', '.join(foreign)}")
@@ -120,7 +139,7 @@ def notices(target: str, files: set[Path]) -> str:
 def merge_notices(arm: str, intel: str) -> str:
     """Combine credits for processor-specific headers in a universal Mac build."""
     credits: set[str] = set()
-    licence = None
+    licence = ""
     for text in (arm, intel):
         source, _, rest = text.partition("\n\n")
         rows, _, terms = rest.partition("\n\n")
@@ -128,7 +147,7 @@ def merge_notices(arm: str, intel: str) -> str:
             not line.startswith("src/") for line in rows.splitlines()
         ):
             raise SystemExit(f"Unexpected version or missing credits in {NOTICE}")
-        if licence is not None and terms != licence:
+        if licence and terms != licence:
             raise SystemExit(f"Different licence terms in {NOTICE}")
         credits.update(rows.splitlines())
         licence = terms
