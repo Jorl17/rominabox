@@ -12,6 +12,8 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#define SDL_MAIN_HANDLED
+#include <SDL.h>
 
 #include "pad_relay.h"
 #include "rominabox_pad_relay.h"
@@ -200,6 +202,118 @@ static HRESULT ask_directly(rib_pad_relay *view, HANDLE request, HANDLE reply) {
    return view->ask.answer;
 }
 
+static Uint16 motors[2];
+
+static int SDLCALL record_rumble(void *unused, Uint16 low, Uint16 high) {
+   (void)unused;
+   motors[0] = low;
+   motors[1] = high;
+   return 0;
+}
+
+/* With extended Bluetooth reports we can read a DualSense through SDL even
+ * when we get no readings from DirectInput. Supply those inputs only in SDL
+ * and read them through the same DirectInput interface as in the player. */
+static void check_dualsense(IDirectInput8A *through, const Listed *before) {
+   SDL_VirtualJoystickDesc desc = {0};
+   SDL_Joystick *stick;
+   IDirectInputDevice8A *pad = NULL;
+   IDirectInputEffect *effects[2] = {NULL, NULL};
+   Listed during, after;
+   DIJOYSTATE2 state;
+   int i, j, index;
+   desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
+   desc.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+   desc.vendor_id = 0x054c;
+   desc.product_id = 0x0ce6;
+   desc.name = "DualSense Wireless Controller";
+   desc.nbuttons = 17;
+   desc.naxes = SDL_CONTROLLER_AXIS_MAX;
+   desc.Rumble = record_rumble;
+   CHECK(SDL_GetHintBoolean(SDL_HINT_JOYSTICK_HIDAPI_PS5_RUMBLE, SDL_FALSE),
+         "extended reports for Bluetooth rumble are disabled");
+   index = SDL_JoystickAttachVirtualEx(&desc);
+   CHECK(index >= 0, "could not attach a virtual DualSense: %s", SDL_GetError());
+   if (index < 0)
+      return;
+   stick = SDL_JoystickOpen(index);
+   CHECK(stick != NULL, "could not open a virtual DualSense");
+   during = list(through, DI8DEVCLASS_GAMECTRL);
+   CHECK(during.count == before->count + 1, "expected one additional controller through SDL, got %d",
+         during.count - before->count);
+   for (i = 0; i < during.count; i++) {
+      for (j = 0; j < before->count; j++)
+         if (IsEqualGUID(&during.found[i], &before->found[j]))
+            break;
+      if (j == before->count) {
+         check_pad(through, &during.found[i]);
+         IDirectInput8_CreateDevice(through, &during.found[i], &pad, NULL);
+         break;
+      }
+   }
+   CHECK(pad != NULL, "the game could not open the SDL controller");
+   if (stick && pad) {
+      DIDEVICEINSTANCEA info = {0};
+      info.dwSize = sizeof info;
+      CHECK(IDirectInputDevice8_GetDeviceInfo(pad, &info) == DI_OK &&
+            info.guidProduct.Data1 == (DWORD)MAKELONG(desc.vendor_id, desc.product_id), "wrong autoconfig model");
+      SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_A, 1);
+      SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_GUIDE, 1);
+      SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_START, 1);
+      SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, 1);
+      SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_DPAD_DOWN, 1);
+      SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_LEFTX, -32768);
+      SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_RIGHTY, 32767);
+      SDL_JoystickSetVirtualAxis(stick, SDL_CONTROLLER_AXIS_TRIGGERLEFT, 32767);
+      CHECK(IDirectInputDevice8_GetDeviceState(pad, sizeof state, &state) == DI_OK, "SDL state unavailable");
+      CHECK(state.rgbButtons[1] && state.rgbButtons[12] && state.rgbButtons[9] && !state.rgbButtons[2],
+            "Cross, PS or Options missing");
+      CHECK(state.rgdwPOV[0] == 13500 && state.rgdwPOV[1] == (DWORD)-1, "wrong D-pad diagonal");
+      CHECK(state.lX == -1000 && state.lRz == 1000 && state.lRx == 1000 && state.lRy == -1000,
+            "wrong sticks or triggers: %ld %ld %ld %ld", state.lX, state.lRz, state.lRx, state.lRy);
+      for (i = 0; i < 2; i++) {
+         DWORD axis = i ? DIJOFS_Y : DIJOFS_X;
+         LONG direction = 0;
+         DICONSTANTFORCE force = {0};
+         DIEFFECT spec = {0};
+         spec.dwSize = sizeof spec;
+         spec.dwFlags = DIEFF_CARTESIAN | DIEFF_OBJECTOFFSETS;
+         spec.dwDuration = INFINITE;
+         spec.dwGain = i ? 5000 : 10000;
+         spec.cAxes = 1;
+         spec.rgdwAxes = &axis;
+         spec.rglDirection = &direction;
+         spec.cbTypeSpecificParams = sizeof force;
+         spec.lpvTypeSpecificParams = &force;
+         CHECK(IDirectInputDevice8_CreateEffect(pad, &GUID_ConstantForce, &spec, &effects[i], NULL) == DI_OK,
+               "no SDL motor %d", i);
+         if (effects[i])
+            IDirectInputEffect_SetParameters(effects[i], &spec, DIEP_GAIN | DIEP_START);
+      }
+      CHECK(motors[0] == 65535 && motors[1] == 32767, "wrong motor levels %u %u", motors[0], motors[1]);
+      SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_A, 0);
+      SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, 0);
+      SDL_JoystickSetVirtualButton(stick, SDL_CONTROLLER_BUTTON_DPAD_DOWN, 0);
+      CHECK(IDirectInputDevice8_GetDeviceState(pad, sizeof state, &state) == DI_OK &&
+            !state.rgbButtons[1] && state.rgdwPOV[0] == (DWORD)-1, "stuck buttons during rumble");
+      if (effects[0]) {
+         IDirectInputEffect_Stop(effects[0]);
+         CHECK(!motors[0] && motors[1] == 32767, "stopping one motor stopped both");
+      }
+      for (i = 0; i < 2; i++)
+         if (effects[i])
+            IDirectInputEffect_Release(effects[i]);
+      CHECK(!motors[0] && !motors[1], "rumble continued after release");
+   }
+   if (pad)
+      IDirectInputDevice8_Release(pad);
+   if (stick)
+      SDL_JoystickClose(stick);
+   SDL_JoystickDetachVirtual(index);
+   after = list(through, DI8DEVCLASS_GAMECTRL);
+   CHECK(same(before, &after), "the disconnected pad is still listed");
+}
+
 /* The game writes the block, and we use the sandbox because we do not trust
  * the game. Whatever the game writes, in the launcher we reject any request
  * that is not about its controllers and effects, and keep answering. */
@@ -321,6 +435,7 @@ int main(int argc, char **argv) {
       for (i = 0; i < again.count; i++)
          check_pad(through, &again.found[i]);
    }
+   check_dualsense(through, &relayed);
    check_hostile_game();
 
    /* With the launcher gone, the game loses its controllers and reports it,
