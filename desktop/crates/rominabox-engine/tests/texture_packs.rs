@@ -508,3 +508,31 @@ fn the_cli_combines_a_drop_with_chosen_options_and_checks_the_disc() {
     let mismatch = complete_game(request(&game, &[other])).err().unwrap();
     assert!(mismatch.contains("SLUS-25012"), "{mismatch}");
 }
+
+#[test]
+fn a_readme_in_a_folder_of_textures_is_not_a_mega_drive_game() {
+    use rominabox_engine::content::split_drop;
+    let root = Scratch::dir("texture-drop");
+    let pack = root.join("HD");
+    fs::create_dir(&pack).unwrap();
+    fs::write(pack.join("README.md"), "# Installation").unwrap();
+    fs::write(pack.join("aabbccdd-00001111.png"), png()).unwrap();
+    let drop = split_drop(std::slice::from_ref(&pack)).unwrap();
+    assert_eq!(drop.texture_pack, Some(pack));
+    assert!(drop.rom.is_none());
+}
+
+#[test]
+fn when_the_pack_comes_first_the_game_can_follow_an_extra_file() {
+    use rominabox_engine::content::split_drop;
+    let root = Scratch::dir("texture-drop");
+    let game = game(&root);
+    let pack = root.join("HD.zip");
+    archive(&pack, &[("abc-00000023.png", &png())]);
+    let manual = root.join("Manual.zip");
+    archive(&manual, &[("notes.txt", b"Notes")]);
+    let drop = split_drop(&[pack.clone(), manual.clone(), game.clone()]).unwrap();
+    assert_eq!(drop.rom, Some(game));
+    assert_eq!(drop.added, [manual]);
+    assert_eq!(drop.texture_pack, Some(pack));
+}
