@@ -21,9 +21,59 @@ On the first build we fetch the pinned sources, then compile the dependencies an
 | Apple Silicon | `work/core-cache/macos-arm64/cores/pcee2_libretro.dylib` |
 | Windows x64 | `work/core-cache/windows-x86_64/cores/pcee2_libretro.dll` |
 
-We also write `licenses/pcee2.txt` under the same target directory. Keep both files together. To use a different cache, pass its target directory with `--cache`. For a local export set `ROMINABOX_CORE_SOURCE` to the directory containing `cores/` and `licenses/` for the chosen target.
+We also write `licenses/pcee2.txt` under the same target directory. Always keep the core and its notices together.
 
 The core includes the game database, fonts, shaders and [PCSX2 patches](https://github.com/PCSX2/pcsx2_patches) pinned by the source submodule. On macOS we compile and embed the Metal shader library. On Windows we use MinGW with static runtime libraries and OpenGL support. No BIOS, game files or texture packs belong in the core cache.
+
+## Use the local build
+
+The builder and CLI need the patched PCEE2 core before the first PlayStation 2 export. We do not bundle it with the builder or fetch a nightly in its place. The person playing the exported game needs no separate core installation.
+
+### From a checkout
+
+[Clone with submodules](../README.md#getting-the-source) or run `git submodule update --init --recursive` in an existing checkout. Follow [Building](../README.md#building) to prepare the builder and runtime kit for each intended target. From the repository root, build the cores above. Then set the developer cache in the shell from which you run the builder or CLI.
+
+```sh
+export ROMINABOX_CORE_SOURCE="$PWD/work/core-cache/macos-arm64"
+cargo run --manifest-path desktop/Cargo.toml -p rominabox-engine --bin rominabox-cli -- places
+```
+
+Check `result.coreCache`. For a Windows export on a Mac we use the sibling folder `windows-x86_64`. Keep the target directory names even when building only one core. This variable selects the cache for all consoles, including downloads and updates for other cores. Use `unset ROMINABOX_CORE_SOURCE` to return to the normal cache. For a single CLI export you can instead set `coreCache` in the request to the absolute path of the target directory.
+
+### For an installed builder
+
+With the variable unset, run the [installed CLI](../README.md#command-line) with `places` to see the normal cache directory for this computer. The standard installation uses these roots, with one folder per export target.
+
+| Builder computer | Cache root |
+| --- | --- |
+| macOS | `~/Library/Application Support/com.rominabox.desktop/core-cache` |
+| Windows | `%LOCALAPPDATA%\com.rominabox.desktop\core-cache` |
+
+On a Mac you can install directly by adding `--cache` to the build command.
+
+```sh
+cache="$HOME/Library/Application Support/com.rominabox.desktop/core-cache"
+uv run python scripts/build_pcee2.py --target macos-arm64 --cache "$cache/macos-arm64"
+uv run python scripts/build_pcee2.py --target windows-x86_64 --cache "$cache/windows-x86_64"
+```
+
+To prepare an installed Windows builder, copy these two files from the same verified Windows build to the cache root on that computer. Keep the relative paths. For an Apple Silicon export from Windows also copy the corresponding macOS pair.
+
+```text
+windows-x86_64/cores/pcee2_libretro.dll
+windows-x86_64/licenses/pcee2.txt
+macos-arm64/cores/pcee2_libretro.dylib
+macos-arm64/licenses/pcee2.txt
+```
+
+Check the DLL after copying it. Compare the SHA-256 with the one printed by the build. Do the same for the dylib when copying the Mac pair.
+
+```powershell
+$cache = Join-Path $env:LOCALAPPDATA 'com.rominabox.desktop\core-cache'
+Get-FileHash (Join-Path $cache 'windows-x86_64\cores\pcee2_libretro.dll') -Algorithm SHA256
+```
+
+To update an installed game with a different build of PCEE2, replace both cached files and use the core update command. We compare the prepared core with the installed one and skip the replacement when the bytes match. Updating the player alone keeps the existing core and its notices. We do not publish or check a remote release of PCEE2.
 
 ## Verify the build
 

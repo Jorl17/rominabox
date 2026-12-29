@@ -232,4 +232,9 @@ fn a_local_build_needs_the_core_and_its_notices_on_export_and_update() {
     assert_eq!(update(), Ok(CoreUpdate::Updated));
     assert_eq!(fs::read_to_string(&notice).unwrap(), "second build");
     assert_eq!(signature_problems(&app), "");
+    let installed = fs::read(resources.join("game-core.dylib")).unwrap();
+    fs::remove_file(&binary).unwrap();
+    library.update_engine(identity, &request.runtime_kit).unwrap();
+    assert_eq!(fs::read(resources.join("game-core.dylib")).unwrap(), installed);
+    assert_eq!(fs::read_to_string(&notice).unwrap(), "second build");
 }
