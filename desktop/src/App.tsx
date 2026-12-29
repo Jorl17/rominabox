@@ -248,10 +248,10 @@ export function App() {
   // A patch may become the entry disc during lookup. Wait for that disc
   // before checking the pack, regardless of which file arrived first.
   useEffect(() => {
-    if (!pendingPack || step !== 1 || !info || !options.request) return;
+    if (!pendingPack || busy || step !== 1 || !info || !options.request) return;
     setPendingPack(null);
     void options.add(pendingPack);
-  }, [pendingPack, step, info, options.request]);
+  }, [pendingPack, busy, step, info, options.request]);
 
   async function chooseFiles(paths: string[]) {
     const { rom, added, texturePack } = await bridge.splitDrop(paths);
@@ -586,7 +586,7 @@ export function App() {
   nativeDropHandler.current = (paths, pos) => {
     const under = document.elementFromPoint(pos.x, pos.y);
     // The Installed games section covers the steps and takes no files.
-    if (busy || under?.closest(".game-data")) return;
+    if ((busy && busy !== "inspect") || under?.closest(".game-data")) return;
     const target = under?.closest("[data-drop]")?.getAttribute("data-drop");
     if (step === 0) {
       void chooseFiles(paths).catch(fail);
@@ -597,15 +597,18 @@ export function App() {
       return;
     }
     if (target === "texture") void options.add(paths[0]);
-    else if (step === 1 && info)
+    else if (step === 1 && (info || busy === "inspect")) {
+      const request = generation.current;
       bridge
         .splitDrop(paths)
         .then(({ texturePack }) => {
+          if (request !== generation.current) return;
           if (texturePack) setPendingPack(texturePack);
           else if (target === "icon") return loadPicture(target, paths[0]);
         })
         .catch(fail);
-    else if (target === "background") loadPicture(target, paths[0]).catch(fail);
+    } else if (target === "background")
+      loadPicture(target, paths[0]).catch(fail);
     else if (target === "shader")
       addCustomShader(paths[0], setShaders).catch(fail);
   };
@@ -932,6 +935,11 @@ export function App() {
                     {online ? "Finding your game…" : "Reading your game…"}
                   </h2>
                   <progress aria-label="Game identification" />
+                  {pendingPack && (
+                    <p className="waiting-pack">
+                      HD texture pack · {baseName(pendingPack)}
+                    </p>
+                  )}
                   <button
                     className="text-button"
                     onClick={() => {
