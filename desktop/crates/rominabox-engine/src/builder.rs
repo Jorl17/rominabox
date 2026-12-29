@@ -331,10 +331,14 @@ fn fill_game(
     // The file that someone means by a drop: the sheet that lists a dropped
     // track, the game in a dropped folder, or the game a dropped patch is
     // for, which we then include with the patch.
-    let stated_files: crate::content::GameFiles = match request.get("files") {
+    let mut stated_files: crate::content::GameFiles = match request.get("files") {
         Some(files) => serde_json::from_value(files.clone()).map_err(|error| format!("files: {error}"))?,
         None => Default::default(),
     };
+    let paths = std::iter::once(rom).chain(stated_files.added).collect::<Vec<_>>();
+    let drop = crate::content::split_drop(&paths)?;
+    let rom = drop.rom.ok_or("Choose the game for this HD texture pack.")?;
+    stated_files.added = drop.added;
     let (rom, files) = crate::content::dropped_game(&rom, &stated_files)?;
     request.insert("rom".into(), json!(rom));
     request.insert("files".into(), json!(files));
@@ -384,6 +388,23 @@ fn fill_game(
             host
         }
     };
+    if let Some(pack) = drop.texture_pack {
+        let mut selection: crate::enhancements::Selection = match request.remove("enhancements") {
+            Some(value) => serde_json::from_value(value)
+                .map_err(|error| format!("enhancements: {error}"))?,
+            None => Default::default(),
+        };
+        if selection.texture_pack.as_ref().is_some_and(|existing| existing != &pack) {
+            return Err("Choose one HD texture pack at a time.".into());
+        }
+        let system = request.get("system").and_then(Value::as_str).unwrap_or_default();
+        crate::enhancements::for_game(system, target.target())?
+            .textures
+            .ok_or("This game doesn't support HD textures.")?
+            .inspect(&rom, &pack)?;
+        selection.texture_pack = Some(pack);
+        request.insert("enhancements".into(), json!(selection));
+    }
     Ok((identified, target))
 }
 

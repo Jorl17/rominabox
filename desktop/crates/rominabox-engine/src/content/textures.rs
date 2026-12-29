@@ -433,6 +433,15 @@ fn visit_files(
     root: &Path,
     mut visit: impl FnMut(&Path, u64) -> Result<(), String>,
 ) -> Result<(), String> {
+    find_file(root, |path, size| visit(path, size).map(|()| false)).map(|_| ())
+}
+
+/// Stop as soon as we can recognise a pack. Use the same link checks during
+/// recognition and when collecting all its files.
+fn find_file(
+    root: &Path,
+    mut matches: impl FnMut(&Path, u64) -> Result<bool, String>,
+) -> Result<bool, String> {
     let mut pending = vec![root.to_path_buf()];
     while let Some(dir) = pending.pop() {
         let entries = fs::read_dir(&dir).map_err(|_| unreadable(&dir))?;
@@ -447,8 +456,102 @@ fn visit_files(
                 return Err(unreadable(&path));
             }
 
-            visit(&path, info.len())?;
+            if matches(&path, info.len())? {
+                return Ok(true);
+            }
         }
     }
-    Ok(())
+    Ok(false)
+}
+
+/// Only probe formats that we offer in a game profile. Identification here
+/// needs one image. At selection and export we check the entire pack against
+/// the game, including its serial and any duplicate names.
+pub(super) fn looks_like_pack(path: &Path) -> bool {
+    if !path.is_dir() && extension_of(path) != "zip" {
+        return false;
+    }
+    let Ok(info) = metadata(path) else {
+        return false;
+    };
+    static ADAPTERS: std::sync::OnceLock<Vec<TextureAdapter>> = std::sync::OnceLock::new();
+    let adapters = ADAPTERS.get_or_init(|| {
+        let mut active = Vec::new();
+        for core in crate::systems::registry()
+            .iter()
+            .filter_map(|s| s.preferred_core())
+        {
+            for target in crate::target::Target::ALL {
+                let Some(adapter) = crate::enhancements::profile(core, target).textures else {
+                    continue;
+                };
+                if !active.contains(&adapter) {
+                    active.push(adapter);
+                }
+            }
+        }
+        active
+    });
+    if info.is_dir() {
+        // A game folder can also contain a texture pack. Keep the ordinary
+        // folder drop and let the author select any enhancements separately.
+        let Ok(entries) = fs::read_dir(path) else {
+            return false;
+        };
+        if entries.flatten().any(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_file())
+                && super::drop_selection::game_candidate(&entry.path())
+        }) {
+            return false;
+        }
+    }
+    adapters.iter().any(|adapter| match adapter {
+        TextureAdapter::Pcee2 if info.is_dir() => find_file(path, |file, size| {
+            if extension_of(file) == "zip" {
+                return Ok(archive_has_replacement(file));
+            }
+            Ok(distinctive_replacement(file)
+                && File::open(file)
+                    .is_ok_and(|image| image_header(image, &extension_of(file), size)))
+        })
+        .unwrap_or(false),
+        TextureAdapter::Pcee2 => info.is_file() && archive_has_replacement(path),
+        TextureAdapter::GlideN64 | TextureAdapter::Flycast => false,
+    })
+}
+
+/// Short hexadecimal names such as 1-2.png also occur in ordinary picture
+/// folders. Outside a replacements folder, require the full flags field.
+fn distinctive_replacement(path: &Path) -> bool {
+    replacement(path).is_some()
+        && (path.ancestors().skip(1).any(is_replacements)
+            || path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .and_then(|s| s.rsplit_once('-'))
+                .is_some_and(|(_, flags)| flags.len() == 8))
+}
+
+fn archive_has_replacement(path: &Path) -> bool {
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let Ok(mut zip) = ZipArchive::new(BufReader::new(file)) else {
+        return false;
+    };
+    let Some(name) = zip
+        .file_names()
+        .find(|name| distinctive_replacement(Path::new(name)))
+        .map(str::to_owned)
+    else {
+        return false;
+    };
+    let Ok(image) = zip.by_name(&name) else {
+        return false;
+    };
+    if image.is_symlink() || image.enclosed_name().is_none() {
+        return false;
+    }
+    let size = image.size();
+    image_header(image, &extension_of(Path::new(&name)), size)
 }
