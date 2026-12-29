@@ -1,0 +1,670 @@
+diff --git a/common/Linux/LnxHostSys.cpp b/common/Linux/LnxHostSys.cpp
+index c87398d5ddece4a6e1fa35a4cf587f6e102bc4b8..cb29de91745b54c641aaafd8de2638683d17794f 100644
+--- a/common/Linux/LnxHostSys.cpp
++++ b/common/Linux/LnxHostSys.cpp
+@@ -18,0 +19,5 @@
++#include <TargetConditionals.h>
++#if TARGET_OS_OSX
++#include <mach/mach.h>
++#include <mach/mach_vm.h>
++#endif
+@@ -84 +89,14 @@ void* HostSys::CreateSharedMemory(const char* name, size_t size)
+-#if defined(__ANDROID__)
++#if defined(__APPLE__) && TARGET_OS_OSX
++	// The sandbox denies global POSIX shared memory names. Only this task
++	// needs the object, including its offset aliases for fastmem.
++	mach_port_t entry = MACH_PORT_NULL;
++	memory_object_size_t length = size;
++	const kern_return_t result = mach_make_memory_entry_64(mach_task_self(), &length, 0,
++		MAP_MEM_NAMED_CREATE | VM_PROT_READ | VM_PROT_WRITE, &entry, MACH_PORT_NULL);
++	if (result != KERN_SUCCESS)
++	{
++		std::fprintf(stderr, "Cannot create memory entry for %s: %s\n", name, mach_error_string(result));
++		return nullptr;
++	}
++	return reinterpret_cast<void*>(static_cast<uintptr_t>(entry));
++#elif defined(__ANDROID__)
+@@ -138,0 +157,3 @@ void HostSys::DestroySharedMemory(void* ptr)
++#if defined(__APPLE__) && TARGET_OS_OSX
++	mach_port_deallocate(mach_task_self(), static_cast<mach_port_t>(reinterpret_cast<uintptr_t>(ptr)));
++#else
+@@ -139,0 +161 @@ void HostSys::DestroySharedMemory(void* ptr)
++#endif
+@@ -235,0 +258,8 @@ u8* SharedMemoryMappingArea::Map(void* file_handle, size_t file_offset, void* ma
++#if defined(__APPLE__) && TARGET_OS_OSX
++		mach_vm_address_t address = reinterpret_cast<mach_vm_address_t>(map_base);
++		const mach_port_t entry = static_cast<mach_port_t>(reinterpret_cast<uintptr_t>(file_handle));
++		const vm_prot_t protection = (mode.CanRead() ? VM_PROT_READ : 0) | (mode.CanWrite() ? VM_PROT_WRITE : 0);
++		if (mach_vm_map(mach_task_self(), &address, map_size, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
++				entry, file_offset, false, protection, VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_NONE) != KERN_SUCCESS)
++			return nullptr;
++#else
+@@ -240,0 +271 @@ u8* SharedMemoryMappingArea::Map(void* file_handle, size_t file_offset, void* ma
++#endif
+diff --git a/pcsx2/CMakeLists.txt b/pcsx2/CMakeLists.txt
+index 72a11dcb6bd54d3f4eb46b1a90e91199fbc32dc0..cc5927eaee95130be0967cbac9f826b2bc3adce6 100644
+--- a/pcsx2/CMakeLists.txt
++++ b/pcsx2/CMakeLists.txt
+@@ -964,0 +965,5 @@ if(APPLE AND NOT APPLE_EMBEDDED)
++	if(ENABLE_LIBRETRO)
++		list(APPEND pcsx2GSSources GS/Renderers/Metal/MetalGL.mm)
++		list(APPEND pcsx2GSHeaders GS/Renderers/Metal/MetalGL.h)
++		target_link_libraries(PCSX2_FLAGS INTERFACE "-framework IOSurface" "-framework OpenGL")
++	endif()
+diff --git a/pcsx2/GS/GS.cpp b/pcsx2/GS/GS.cpp
+index 62cd0d6d6a0ca818ae935fea4f9cd514e7a50d3d..4abaed86c8d320fc4a0d9359450531fdf7d54e47 100644
+--- a/pcsx2/GS/GS.cpp
++++ b/pcsx2/GS/GS.cpp
+@@ -55,0 +56,3 @@
++#ifdef __APPLE__
++#include <TargetConditionals.h>
++#endif
+@@ -1258,0 +1262,38 @@ void GSFreeWrappedMemory(void* ptr, size_t size, size_t repeat)
++#elif defined(__APPLE__) && TARGET_OS_OSX
++
++static std::unique_ptr<SharedMemoryMappingArea> s_gs_memory;
++
++void* GSAllocateWrappedMemory(size_t size, size_t repeat)
++{
++	pxAssert(!s_gs_memory);
++	auto area = SharedMemoryMappingArea::Create(size * repeat);
++	if (!area)
++		return nullptr;
++	void* handle = HostSys::CreateSharedMemory("GS.mem", size);
++	if (!handle)
++		return nullptr;
++
++	// Each view retains the same memory object after we release its port.
++	size_t mapped = 0;
++	while (mapped < repeat && area->Map(handle, 0, area->OffsetPointer(size * mapped), size, PageAccess_ReadWrite()))
++		mapped++;
++	HostSys::DestroySharedMemory(handle);
++	if (mapped != repeat)
++	{
++		for (size_t i = 0; i < mapped; i++)
++			area->Unmap(area->OffsetPointer(size * i), size);
++		return nullptr;
++	}
++
++	s_gs_memory = std::move(area);
++	return s_gs_memory->BasePointer();
++}
++
++void GSFreeWrappedMemory(void* ptr, size_t size, size_t repeat)
++{
++	pxAssert(s_gs_memory && s_gs_memory->BasePointer() == ptr);
++	for (size_t i = 0; i < repeat; i++)
++		s_gs_memory->Unmap(static_cast<u8*>(ptr) + size * i, size);
++	s_gs_memory.reset();
++}
++
+diff --git a/pcsx2/GS/Renderers/Common/GSLibretro.h b/pcsx2/GS/Renderers/Common/GSLibretro.h
+index f75de6a4226ea79694da88052fc22538d875b3a3..a212d0e3b5317c8f465961d5939a85caabf10d4c 100644
+--- a/pcsx2/GS/Renderers/Common/GSLibretro.h
++++ b/pcsx2/GS/Renderers/Common/GSLibretro.h
+@@ -38,5 +38,5 @@ namespace GSLibretro
+-	// Largest output canvas the core will produce: 4x-upscaled PAL expanded to
+-	// 4:3. Advertised to the frontend as retro_game_geometry max_width/height
+-	// and enforced when the present path sizes the canvas to the merged frame.
+-	static constexpr u32 kMaxCanvasWidth = 2732;
+-	static constexpr u32 kMaxCanvasHeight = 2048;
++	// Allow 512 PAL lines per step. Round a 4:3 canvas up to a multiple of
++	// four pixels. At 6x both dimensions still fit a 4096-square texture.
++	static constexpr u32 kMaxUpscale = 6;
++	static constexpr u32 kMaxCanvasHeight = 512 * kMaxUpscale;
++	static constexpr u32 kMaxCanvasWidth = ((kMaxCanvasHeight + 2) / 3) * 4;
+diff --git a/pcsx2/GS/Renderers/Common/GSRenderer.cpp b/pcsx2/GS/Renderers/Common/GSRenderer.cpp
+index 7f311c575cef0094801786464f270226397f1616..51a26021d18659def2e14fdfa54126bd7420bce6 100644
+--- a/pcsx2/GS/Renderers/Common/GSRenderer.cpp
++++ b/pcsx2/GS/Renderers/Common/GSRenderer.cpp
+@@ -13,0 +14,3 @@
++#if defined(PCSX2_LIBRETRO) && defined(__APPLE__) && !defined(PCSX2_DISABLE_METAL)
++#include "GS/Renderers/Metal/MetalGL.h"
++#endif
+@@ -524,0 +528,9 @@ static void PerformFramebufferReadback(GSTexture* current, const GSVector4i& src
++	const Filter filter = BilnIf(clamp_scale < 1.0f && GSConfig.LinearPresent != GSPostBilinearMode::Off);
++#if defined(PCSX2_LIBRETRO) && defined(__APPLE__) && !defined(PCSX2_DISABLE_METAL)
++	if (MetalGL::Active)
++	{
++		MetalGL::Publish(current, src_uv, width, height, filter);
++		return;
++	}
++#endif
++
+@@ -549,2 +561 @@ static void PerformFramebufferReadback(GSTexture* current, const GSVector4i& src
+-	g_gs_device->StretchRect(current, src_uv, s_fb_readback_rt, draw_rect, ShaderConvert::TRANSPARENCY_FILTER,
+-		BilnIf(clamp_scale < 1.0f && GSConfig.LinearPresent != GSPostBilinearMode::Off));
++	g_gs_device->StretchRect(current, src_uv, s_fb_readback_rt, draw_rect, ShaderConvert::TRANSPARENCY_FILTER, filter);
+diff --git a/pcsx2/GS/Renderers/HW/GSTextureArchive.h b/pcsx2/GS/Renderers/HW/GSTextureArchive.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..c99837848561a7cdffc9562741f2fbf307284ac3
+--- /dev/null
++++ b/pcsx2/GS/Renderers/HW/GSTextureArchive.h
+@@ -0,0 +1,31 @@
++// SPDX-License-Identifier: GPL-3.0+
++
++#pragma once
++
++#include "common/ZipHelpers.h"
++
++#include <mutex>
++#include <utility>
++
++// One reader per replacement map. libzip owns entry names and the file cursor,
++// so hold the lock until the entry has been read and closed.
++class GSTextureArchive
++{
++public:
++	[[nodiscard]] std::pair<std::unique_lock<std::mutex>, zip_t*> Acquire(const std::string& path, zip_error_t* error)
++	{
++		std::unique_lock lock(m_mutex);
++		if (!m_file || path != m_path)
++		{
++			m_file.reset();
++			m_file = zip_open_managed(path.c_str(), ZIP_RDONLY, error);
++			m_path = path;
++		}
++		return {std::move(lock), m_file.get()};
++	}
++
++private:
++	std::mutex m_mutex;
++	std::string m_path;
++	std::unique_ptr<zip_t, void (*)(zip_t*)> m_file{nullptr, zip_discard};
++};
+diff --git a/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp b/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp
+index 77a28dfb6edfbec2b3cdf1eb1f3268a2f960d76f..585c27a3a5e755e26d2aa92c63871a7646033fa4 100644
+--- a/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp
++++ b/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp
+@@ -19,0 +20 @@
++#include "GS/Renderers/HW/GSTextureArchive.h"
+@@ -119 +120 @@ namespace GSTextureReplacements
+-	static std::optional<ReplacementTexture> LoadReplacementTexture(const ReplacementFile& file, bool only_base_image);
++	static std::optional<ReplacementTexture> LoadReplacementTexture(GSTextureArchive& archive, const ReplacementFile& file, bool only_base_image);
+@@ -131,0 +133 @@ namespace GSTextureReplacements
++	static std::string s_replacement_directory;
+@@ -136,0 +139,3 @@ namespace GSTextureReplacements
++	// Queued loads retain their map's reader until they finish.
++	static std::shared_ptr<GSTextureArchive> s_archive;
++
+@@ -339,0 +345,5 @@ std::string GSTextureReplacements::GetDumpFilename(const TextureName& name, u32
++void GSTextureReplacements::SetReplacementDirectory(std::string path)
++{
++	s_replacement_directory = std::move(path);
++}
++
+@@ -399,10 +409 @@ void GSTextureReplacements::ReloadReplacementMap()
+-	// clear out the caches
+-	{
+-		s_replacement_texture_filenames.clear();
+-		s_replacement_textures_without_clut_hash.clear();
+-
+-		std::unique_lock<std::mutex> lock(s_replacement_texture_cache_mutex);
+-		s_replacement_texture_cache.clear();
+-		s_pending_async_load_textures.clear();
+-		s_async_loaded_textures.clear();
+-	}
++	ClearReplacementTextures();
+@@ -414 +415,2 @@ void GSTextureReplacements::ReloadReplacementMap()
+-	const std::string texture_dir = GetGameTextureDirectory();
++	const std::string& root = s_replacement_directory.empty() ? EmuFolders::Textures : s_replacement_directory;
++	const std::string texture_dir = Path::Combine(root, s_current_serial);
+@@ -417 +419 @@ void GSTextureReplacements::ReloadReplacementMap()
+-	const std::string replacement_zip = Path::Combine(EmuFolders::Textures, replacement_zip_name);
++	const std::string replacement_zip = Path::Combine(root, replacement_zip_name);
+@@ -424 +426 @@ void GSTextureReplacements::ReloadReplacementMap()
+-	if (GetWrongCasePath(&wrong_case_path, EmuFolders::Textures.c_str(), s_current_serial, &files))
++	if (GetWrongCasePath(&wrong_case_path, root.c_str(), s_current_serial, &files))
+@@ -428 +430 @@ void GSTextureReplacements::ReloadReplacementMap()
+-	else if (GetWrongCasePath(&wrong_case_path, EmuFolders::Textures.c_str(), replacement_zip_name, &files))
++	else if (GetWrongCasePath(&wrong_case_path, root.c_str(), replacement_zip_name, &files))
+@@ -449,0 +452 @@ void GSTextureReplacements::ReloadReplacementMap()
++	auto archive = std::make_shared<GSTextureArchive>();
+@@ -458,2 +461,8 @@ void GSTextureReplacements::ReloadReplacementMap()
+-			auto zf = zip_open_managed(fd.FileName.c_str(), ZIP_RDONLY, &ze);
+-			zip_int64_t count = zip_get_num_entries(zf.get(), 0);
++			auto [lock, zf] = archive->Acquire(fd.FileName, &ze);
++			if (!zf)
++			{
++				Console.Warning("Failed to open replacement texture zip file %s: %s", fd.FileName.c_str(), zip_error_strerror(&ze));
++				zip_error_fini(&ze);
++				continue;
++			}
++			zip_int64_t count = zip_get_num_entries(zf, 0);
+@@ -464 +473 @@ void GSTextureReplacements::ReloadReplacementMap()
+-				const char* entry = zip_get_name(zf.get(), i, 0);
++				const char* entry = zip_get_name(zf, i, 0);
+@@ -483,0 +493,4 @@ void GSTextureReplacements::ReloadReplacementMap()
++		{
++			std::lock_guard lock(s_replacement_texture_cache_mutex);
++			s_archive = std::move(archive);
++		}
+@@ -583 +596 @@ GSTexture* GSTextureReplacements::LookupReplacementTexture(const GSTextureCache:
+-		std::optional<ReplacementTexture> replacement(LoadReplacementTexture(fnit->second, !mipmap));
++		std::optional<ReplacementTexture> replacement(LoadReplacementTexture(*s_archive, fnit->second, !mipmap));
+@@ -674 +687 @@ void GSTextureReplacements::SetReplacementTextureAlphaMinMax(ReplacementTexture&
+-std::optional<GSTextureReplacements::ReplacementTexture> GSTextureReplacements::LoadReplacementTexture(const ReplacementFile& file, bool only_base_image)
++std::optional<GSTextureReplacements::ReplacementTexture> GSTextureReplacements::LoadReplacementTexture(GSTextureArchive& archive, const ReplacementFile& file, bool only_base_image)
+@@ -681 +694 @@ std::optional<GSTextureReplacements::ReplacementTexture> GSTextureReplacements::
+-		auto zf = zip_open_managed(file.path.c_str(), ZIP_RDONLY, &ze);
++		auto [lock, zf] = archive.Acquire(file.path, &ze);
+@@ -684,0 +698 @@ std::optional<GSTextureReplacements::ReplacementTexture> GSTextureReplacements::
++			zip_error_fini(&ze);
+@@ -688 +702 @@ std::optional<GSTextureReplacements::ReplacementTexture> GSTextureReplacements::
+-		if (0 != zip_stat_index(zf.get(), file.archive_idx, 0, &stat))
++		if (0 != zip_stat_index(zf, file.archive_idx, 0, &stat))
+@@ -690 +704 @@ std::optional<GSTextureReplacements::ReplacementTexture> GSTextureReplacements::
+-			Console.Warning("Replacement texture " PRId64 " missing from zip %s: %s", file.archive_idx, file.path.c_str(), zip_strerror(zf.get()));
++			Console.Warning("Replacement texture " PRId64 " missing from zip %s: %s", file.archive_idx, file.path.c_str(), zip_strerror(zf));
+@@ -697 +711 @@ std::optional<GSTextureReplacements::ReplacementTexture> GSTextureReplacements::
+-		auto zff = zip_fopen_index_managed(zf.get(), file.archive_idx, 0);
++		auto zff = zip_fopen_index_managed(zf, file.archive_idx, 0);
+@@ -700 +714 @@ std::optional<GSTextureReplacements::ReplacementTexture> GSTextureReplacements::
+-			if (!zff && zip_get_error(zf.get())->zip_err == ZIP_ER_COMPNOTSUPP)
++			if (!zff && zip_get_error(zf)->zip_err == ZIP_ER_COMPNOTSUPP)
+@@ -705 +719 @@ std::optional<GSTextureReplacements::ReplacementTexture> GSTextureReplacements::
+-			Console.Warning("Failed to load replacement texture %s from zip file %s: %s", stat.name, file.path.c_str(), zip_strerror(zf.get()));
++			Console.Warning("Failed to load replacement texture %s from zip file %s: %s", stat.name, file.path.c_str(), zip_strerror(zf));
+@@ -707,0 +722,5 @@ std::optional<GSTextureReplacements::ReplacementTexture> GSTextureReplacements::
++		// Copy the borrowed name before releasing the archive for other loads.
++		const std::string name(stat.name);
++		zff.reset();
++		lock.unlock();
++
+@@ -709 +728 @@ std::optional<GSTextureReplacements::ReplacementTexture> GSTextureReplacements::
+-		if (!loader(memfile, stat.name, &rtex, only_base_image))
++		if (!loader(memfile, name.c_str(), &rtex, only_base_image))
+@@ -711 +730 @@ std::optional<GSTextureReplacements::ReplacementTexture> GSTextureReplacements::
+-			Console.Warning("Failed to load replacement texture %s", stat.name);
++			Console.Warning("Failed to load replacement texture %s", name.c_str());
+@@ -753 +772 @@ void GSTextureReplacements::QueueAsyncReplacementTextureLoad(const TextureName&
+-	QueueWorkerThreadItem([name, filename, mipmap]() {
++	QueueWorkerThreadItem([name, filename, mipmap, archive = s_archive]() {
+@@ -755 +774 @@ void GSTextureReplacements::QueueAsyncReplacementTextureLoad(const TextureName&
+-		std::optional<ReplacementTexture> replacement(LoadReplacementTexture(filename, !mipmap));
++		std::optional<ReplacementTexture> replacement(LoadReplacementTexture(*archive, filename, !mipmap));
+@@ -759,0 +779,3 @@ void GSTextureReplacements::QueueAsyncReplacementTextureLoad(const TextureName&
++		if (archive != s_archive)
++			return; // A reload may have queued the same name for a different pack.
++
+@@ -808,0 +831 @@ void GSTextureReplacements::ClearReplacementTextures()
++	s_archive.reset();
+diff --git a/pcsx2/GS/Renderers/HW/GSTextureReplacements.h b/pcsx2/GS/Renderers/HW/GSTextureReplacements.h
+index 079cbcf354cfc75b1b3b8437950604cdd1001749..57b8169ff0ca9b008ad37eff8bd669698334e6a5 100644
+--- a/pcsx2/GS/Renderers/HW/GSTextureReplacements.h
++++ b/pcsx2/GS/Renderers/HW/GSTextureReplacements.h
+@@ -7,0 +8 @@
++#include <string>
+@@ -31,0 +33,3 @@ namespace GSTextureReplacements
++	// Set before the GS starts. An empty path uses the configured texture
++	// folder. Dumps always go to the configured folder.
++	void SetReplacementDirectory(std::string path);
+diff --git a/pcsx2/GS/Renderers/Metal/GSDeviceMTL.mm b/pcsx2/GS/Renderers/Metal/GSDeviceMTL.mm
+index ee508daf666e5162e4883f970f78ce4942eb8dc6..34221ad46a45fe92daf7346d6e3bd4683b2eef09 100644
+--- a/pcsx2/GS/Renderers/Metal/GSDeviceMTL.mm
++++ b/pcsx2/GS/Renderers/Metal/GSDeviceMTL.mm
+@@ -1121 +1121 @@ static bool ConvertShaderNotNeeded(ShaderConvert shader)
+-	// CAMetalLayer has by default; nothing presents through them.
++	// CAMetalLayer has by default, also used by the libretro IOSurface.
+@@ -1386,0 +1387,5 @@ static bool ConvertShaderNotNeeded(ShaderConvert shader)
++#ifdef PCSX2_LIBRETRO
++		// The frontend expects opaque pixels, just like the readback pass.
++		if (!m_layer && conv == PresentShader::COPY)
++			name = @"ps_filter_transparency";
++#endif
+diff --git a/pcsx2/GS/Renderers/Metal/MetalGL.h b/pcsx2/GS/Renderers/Metal/MetalGL.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..2043cb06bfbdc654d5e6157a2a7daa6283b78895
+--- /dev/null
++++ b/pcsx2/GS/Renderers/Metal/MetalGL.h
+@@ -0,0 +1,24 @@
++// SPDX-License-Identifier: GPL-3.0+
++
++#pragma once
++
++#include "common/Pcsx2Types.h"
++
++class GSTexture;
++class GSVector4;
++enum class Filter;
++
++namespace MetalGL
++{
++	// Fixed for the lifetime of a loaded game. The frontend owns OpenGL and
++	// only the GS thread encodes work on the Metal device.
++	extern bool Active;
++	void Publish(GSTexture* source, const GSVector4& uv, u32 width, u32 height, Filter filter);
++
++	// Serialize Draw and Blit with the same lock as frame publication.
++	bool Draw(GSTexture* source, const GSVector4& uv, u32 width, u32 height, Filter filter);
++	bool Blit(u32 framebuffer);
++	void ResetContext();
++	void DestroyContext();
++	void Shutdown();
++}
+diff --git a/pcsx2/GS/Renderers/Metal/MetalGL.mm b/pcsx2/GS/Renderers/Metal/MetalGL.mm
+new file mode 100644
+index 0000000000000000000000000000000000000000..f207121a614a5777b205d805ab08b7e1a83f58c0
+--- /dev/null
++++ b/pcsx2/GS/Renderers/Metal/MetalGL.mm
+@@ -0,0 +1,194 @@
++// SPDX-License-Identifier: GPL-3.0+
++
++#define GL_SILENCE_DEPRECATION
++#include "MetalGL.h"
++#include "GSDeviceMTL.h"
++#include "GSTextureMTL.h"
++#include "common/Console.h"
++
++#import <IOSurface/IOSurface.h>
++#import <OpenGL/OpenGL.h>
++#import <OpenGL/gl3.h>
++#import <OpenGL/CGLIOSurface.h>
++
++namespace MetalGL
++{
++	bool Active = false;
++
++	// The frontend copies the latest render on this call. Only the storage
++	// rotates, so we never queue an extra frame of input.
++	struct Import
++	{
++		GLuint texture = 0;
++		GLuint fbo = 0;
++		IOSurfaceRef surface = nullptr; // retained by the GL texture
++		GLsync fence = nullptr;
++	};
++
++	static std::unique_ptr<GSTextureMTL> s_targets[2];
++	static Import s_imports[2];
++	static unsigned s_write = 0;
++	static MRCOwned<id<MTLCommandBuffer>> s_submission;
++	static CGLContextObj s_context = nullptr;
++
++	static std::unique_ptr<GSTextureMTL> CreateTarget(GSDeviceMTL* device, u32 width, u32 height)
++	{
++		IOSurfaceRef surface = IOSurfaceCreate((CFDictionaryRef)@{
++			(id)kIOSurfaceWidth: @(width),
++			(id)kIOSurfaceHeight: @(height),
++			(id)kIOSurfaceBytesPerElement: @4,
++			(id)kIOSurfacePixelFormat: @(static_cast<u32>('BGRA'))
++		});
++		if (!surface)
++			return {};
++
++		MTLTextureDescriptor* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
++			width:width height:height mipmapped:NO];
++		desc.storageMode = MTLStorageModeShared;
++		desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
++		auto texture = MRCTransfer([device->m_dev.dev newTextureWithDescriptor:desc iosurface:surface plane:0]);
++		CFRelease(surface);
++		if (!texture)
++			return {};
++		return std::make_unique<GSTextureMTL>(device, std::move(texture), nullptr,
++			GSTexture::RenderTarget, GSTexture::Format::Color);
++	}
++
++	bool Draw(GSTexture* source, const GSVector4& uv, u32 width, u32 height, Filter filter)
++	{
++		@autoreleasepool
++		{
++			auto& target = s_targets[s_write];
++			auto* device = static_cast<GSDeviceMTL*>(g_gs_device.get());
++			if (!target || target->GetWidth() != static_cast<int>(width) || target->GetHeight() != static_cast<int>(height) ||
++				[target->GetTexture() device] != device->m_dev.dev)
++			{
++				target = CreateTarget(device, width, height);
++				if (!target)
++					return false;
++			}
++
++			const GSVector4 rect(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height));
++			device->PresentRect(source, uv, target.get(), rect, PresentShader::COPY, 0.0f, filter);
++			s_submission = MRCRetain(device->GetRenderCmdBuf());
++			device->FlushEncoders();
++			return true;
++		}
++	}
++
++	static void ReleaseGL(Import& view)
++	{
++		if (s_context && s_context == CGLGetCurrentContext())
++		{
++			if (view.fence)
++			{
++				glFinish();
++				glDeleteSync(view.fence);
++			}
++			glDeleteFramebuffers(1, &view.fbo);
++			glDeleteTextures(1, &view.texture);
++		}
++		view = {};
++	}
++
++	void ResetContext()
++	{
++		// After context loss the old names may identify unrelated objects.
++		for (auto& view : s_imports)
++			view = {};
++		s_context = CGLGetCurrentContext();
++	}
++
++	void DestroyContext()
++	{
++		for (auto& view : s_imports)
++			ReleaseGL(view);
++		s_context = nullptr;
++	}
++
++	static bool ImportSurface(Import& view, id<MTLTexture> texture)
++	{
++		ReleaseGL(view);
++		GLint previous;
++		glGetIntegerv(GL_TEXTURE_BINDING_RECTANGLE, &previous);
++		glGenTextures(1, &view.texture);
++		glBindTexture(GL_TEXTURE_RECTANGLE, view.texture);
++		const CGLError error = CGLTexImageIOSurface2D(s_context, GL_TEXTURE_RECTANGLE, GL_RGBA8,
++			texture.width, texture.height, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, texture.iosurface, 0);
++		glBindTexture(GL_TEXTURE_RECTANGLE, previous);
++		if (error != kCGLNoError)
++		{
++			Console.ErrorFmt("CGLTexImageIOSurface2D failed: {}", CGLErrorString(error));
++			return false;
++		}
++		glGenFramebuffers(1, &view.fbo);
++		glBindFramebuffer(GL_READ_FRAMEBUFFER, view.fbo);
++		glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_RECTANGLE, view.texture, 0);
++		glReadBuffer(GL_COLOR_ATTACHMENT0);
++		if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
++			return false;
++		view.surface = texture.iosurface;
++		return true;
++	}
++
++	bool Blit(u32 framebuffer)
++	{
++		if (!s_context || CGLGetCurrentContext() != s_context || !s_submission)
++			return false;
++
++		// Metal and CGL have independent command streams. Finish writing
++		// before sampling, and finish the copy before reusing this surface.
++		[s_submission waitUntilCompleted];
++		if ([s_submission status] != MTLCommandBufferStatusCompleted)
++			return false;
++		s_submission = nullptr;
++		auto& view = s_imports[s_write];
++		auto& target = s_targets[s_write];
++		if (view.surface != [target->GetTexture() iosurface] && !ImportSurface(view, target->GetTexture()))
++			return false;
++
++		const int w = target->GetWidth();
++		const int h = target->GetHeight();
++		glBindFramebuffer(GL_READ_FRAMEBUFFER, view.fbo);
++		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
++		glDisable(GL_SCISSOR_TEST);
++		glDisable(GL_FRAMEBUFFER_SRGB);
++		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++		// The first Metal row belongs at the top of the bottom-left GL FBO.
++		glBlitFramebuffer(0, 0, w, h, 0, h, w, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++		glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
++		view.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
++		if (!view.fence)
++			return false;
++		glFlush();
++
++		// Only the frontend thread has the GL context. Retire the other
++		// surface here before the GS thread can write into it again.
++		const unsigned next = s_write ^ 1;
++		GLsync& fence = s_imports[next].fence;
++		if (fence)
++		{
++			constexpr GLuint64 timeout_ns = 1'000'000'000;
++			const GLenum status = glClientWaitSync(fence, 0, timeout_ns);
++			if (status != GL_ALREADY_SIGNALED && status != GL_CONDITION_SATISFIED)
++			{
++				Console.ErrorFmt("OpenGL could not release the previous IOSurface (status {:#x}).", status);
++				return false;
++			}
++			glDeleteSync(fence);
++			fence = nullptr;
++		}
++		s_write = next;
++		return true;
++	}
++
++	void Shutdown()
++	{
++		DestroyContext();
++		s_submission = nullptr;
++		for (auto& target : s_targets)
++			target.reset();
++		s_write = 0;
++		Active = false;
++	}
++}
+diff --git a/pcsx2/GS/Renderers/OpenGL/GLContextWGL.cpp b/pcsx2/GS/Renderers/OpenGL/GLContextWGL.cpp
+index 0ba1cdc5572d7d22a36612d2578aecfe0af1b394..172ff73f78a6a31b5401f68bc68b8bf11b12a26f 100644
+--- a/pcsx2/GS/Renderers/OpenGL/GLContextWGL.cpp
++++ b/pcsx2/GS/Renderers/OpenGL/GLContextWGL.cpp
+@@ -96 +96 @@ bool GLContextWGL::Initialize(std::span<const Version> versions_to_try, Error* e
+-		if (CreateVersionContext(cv, nullptr, true, error))
++		if (CreateVersionContext(cv, m_dc, nullptr, true, error))
+@@ -202 +202,25 @@ HGLRC GLContextWGL::CaptureCurrentContext()
+-	return wglGetCurrentContext();
++	const HGLRC context = wglGetCurrentContext();
++	if (context)
++		Console.WriteLnFmt("WGL: Frontend pixel format {}.", GetPixelFormat(wglGetCurrentDC()));
++	return context;
++}
++
++HGLRC GLContextWGL::CreateFrontendShareContext(HDC dc, HGLRC frontend, Error* error)
++{
++	// GLAD's WGL dispatch is initialized later on the GS thread. Resolve
++	// this entry point against the current frontend driver without rebinding it.
++	const auto create = reinterpret_cast<PFNWGLCREATECONTEXTATTRIBSARBPROC>(
++		GetProcAddressCallback("wglCreateContextAttribsARB"));
++	if (!create)
++	{
++		Error::SetStringView(error, "Missing wglCreateContextAttribsARB on the frontend thread");
++		return nullptr;
++	}
++
++	// Match the minimum desktop GL profile requested from the frontend.
++	const int attributes[] = {WGL_CONTEXT_PROFILE_MASK_ARB, WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
++		WGL_CONTEXT_MAJOR_VERSION_ARB, 3, WGL_CONTEXT_MINOR_VERSION_ARB, 3, 0};
++	HGLRC const context = create(dc, frontend, attributes);
++	if (!context)
++		Error::SetWin32(error, "Creating the frontend WGL share context failed: ", GetLastError());
++	return context;
+@@ -205 +229 @@ HGLRC GLContextWGL::CaptureCurrentContext()
+-std::unique_ptr<GLContext> GLContextWGL::CreateShared(const WindowInfo& wi, HGLRC share_context,
++std::unique_ptr<GLContext> GLContextWGL::CreateShared(const WindowInfo& wi, HDC share_dc, HGLRC share_context,
+@@ -210,2 +234,3 @@ std::unique_ptr<GLContext> GLContextWGL::CreateShared(const WindowInfo& wi, HGLR
+-	// Nothing is presented through this context, so it renders into a pbuffer
+-	// rather than a window -- WGL has no surfaceless contexts.
++	// WGL_ARB_create_context can reject sharing across different device
++	// contexts even with identical pixel formats. Create on the frontend's
++	// DC but bind only to the GS thread's own offscreen drawable.
+@@ -216,0 +242 @@ std::unique_ptr<GLContext> GLContextWGL::CreateShared(const WindowInfo& wi, HGLR
++	std::string failures;
+@@ -219 +245,2 @@ std::unique_ptr<GLContext> GLContextWGL::CreateShared(const WindowInfo& wi, HGLR
+-		if (context->CreateVersionContext(cv, share_context, true, error))
++		Error attempt;
++		if (context->CreateVersionContext(cv, share_dc, share_context, true, &attempt))
+@@ -234,0 +262,4 @@ std::unique_ptr<GLContext> GLContextWGL::CreateShared(const WindowInfo& wi, HGLR
++
++		// A rejected high version is normal when a lower one succeeds.
++		// Report the individual attempts only if none of them worked.
++		failures += fmt::format(" [{}.{}: {}]", cv.major_version, cv.minor_version, attempt.GetDescription());
+@@ -237 +268,2 @@ std::unique_ptr<GLContext> GLContextWGL::CreateShared(const WindowInfo& wi, HGLR
+-	Error::SetStringView(error, "Failed to create any shared WGL context version");
++	Error::SetStringFmt(error, "Failed to create a shared WGL context (pbuffer pixel format {}).{}",
++		GetPixelFormat(context->m_dc), failures);
+@@ -255 +287 @@ std::unique_ptr<GLContext> GLContextWGL::CreateSharedContext(const WindowInfo& w
+-	if (!context->CreateVersionContext(m_version, m_rc, false, error))
++	if (!context->CreateVersionContext(m_version, m_dc, m_rc, false, error))
+@@ -491 +523 @@ bool GLContextWGL::CreateAnyContext(HGLRC share_context, bool make_current, Erro
+-bool GLContextWGL::CreateVersionContext(const Version& version, HGLRC share_context, bool make_current,
++bool GLContextWGL::CreateVersionContext(const Version& version, HDC create_dc, HGLRC share_context, bool make_current,
+@@ -517 +549,2 @@ bool GLContextWGL::CreateVersionContext(const Version& version, HGLRC share_cont
+-	HGLRC new_rc = wglCreateContextAttribsARB(m_dc, share_context, attribs);
++	SetLastError(ERROR_SUCCESS);
++	HGLRC new_rc = wglCreateContextAttribsARB(create_dc, share_context, attribs);
+@@ -518,0 +552,6 @@ bool GLContextWGL::CreateVersionContext(const Version& version, HGLRC share_cont
++	{
++		const DWORD code = GetLastError();
++		if (code != ERROR_SUCCESS)
++			Error::SetWin32(error, "wglCreateContextAttribsARB failed: ", code);
++		else
++			Error::SetStringView(error, "wglCreateContextAttribsARB failed without a driver error code");
+@@ -519,0 +559 @@ bool GLContextWGL::CreateVersionContext(const Version& version, HGLRC share_cont
++	}
+diff --git a/pcsx2/GS/Renderers/OpenGL/GLContextWGL.h b/pcsx2/GS/Renderers/OpenGL/GLContextWGL.h
+index b788a8e20ccbeca1f09a4f623ee7ffec05851ea4..d554c182199804dff815ee02329fc0d545a2c97e 100644
+--- a/pcsx2/GS/Renderers/OpenGL/GLContextWGL.h
++++ b/pcsx2/GS/Renderers/OpenGL/GLContextWGL.h
+@@ -24,3 +24,3 @@ public:
+-	// inside its context_reset callback, on the frontend's own thread. These
+-	// two grab it there, and then build the GS thread a context that shares
+-	// its objects -- see GLLibretro.
++	// inside its context_reset callback, on the frontend's own thread. The GS
++	// thread joins the same share group through an idle context owned by
++	// GLLibretro, never through the frontend's live context.
+@@ -28 +28,2 @@ public:
+-	static std::unique_ptr<GLContext> CreateShared(const WindowInfo& wi, HGLRC share_context,
++	static HGLRC CreateFrontendShareContext(HDC dc, HGLRC frontend, Error* error);
++	static std::unique_ptr<GLContext> CreateShared(const WindowInfo& wi, HDC share_dc, HGLRC share_context,
+@@ -53 +54 @@ private:
+-	bool CreateVersionContext(const Version& version, HGLRC share_context, bool make_current, Error* error);
++	bool CreateVersionContext(const Version& version, HDC create_dc, HGLRC share_context, bool make_current, Error* error);
+diff --git a/pcsx2/GS/Renderers/OpenGL/GLLibretro.cpp b/pcsx2/GS/Renderers/OpenGL/GLLibretro.cpp
+index d1e244e4d61bfb3ee0b5728a0472ff61f14dc646..62f5eb0a255c4a18f2a46d5fa2edd7297cd52a46 100644
+--- a/pcsx2/GS/Renderers/OpenGL/GLLibretro.cpp
++++ b/pcsx2/GS/Renderers/OpenGL/GLLibretro.cpp
+@@ -52,2 +52,3 @@ namespace GLLibretro
+-		void* const rc = GLContextWGL::CaptureCurrentContext();
+-		if (rc)
++		HGLRC const rc = GLContextWGL::CaptureCurrentContext();
++		HDC const dc = wglGetCurrentDC();
++		if (rc && dc)
+@@ -54,0 +56,6 @@ namespace GLLibretro
++			// The frontend can be waiting for a state load with rc still current.
++			// Give the GS thread a share source that is never current on any thread.
++			HGLRC const share = GLContextWGL::CreateFrontendShareContext(dc, rc, error);
++			if (!share)
++				return false;
++
+@@ -56,2 +63,3 @@ namespace GLLibretro
+-			s_share_context = rc;
+-			Console.WriteLn("GL: Captured the frontend's WGL context.");
++			s_display = dc;
++			s_share_context = share;
++			Console.WriteLn("GL: Prepared an idle WGL share context on the frontend thread.");
+@@ -95,0 +104,4 @@ namespace GLLibretro
++#if defined(_WIN32)
++		if (s_backend == Backend::WGL && s_share_context)
++			wglDeleteContext(static_cast<HGLRC>(s_share_context));
++#endif
+@@ -133 +145 @@ namespace GLLibretro
+-					wi, static_cast<HGLRC>(s_share_context), versions_to_try, error);
++					wi, static_cast<HDC>(s_display), static_cast<HGLRC>(s_share_context), versions_to_try, error);

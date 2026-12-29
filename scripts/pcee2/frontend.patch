@@ -1,0 +1,650 @@
+diff --git a/pcee2-libretro/Libretro.cpp b/pcee2-libretro/Libretro.cpp
+index 8ea91e3de391b4097a17f82414b4d8bc2fc19f31..4a5a8ee665a13cfc6687d784a54a86bb34fd2267 100644
+--- a/pcee2-libretro/Libretro.cpp
++++ b/pcee2-libretro/Libretro.cpp
+@@ -57,0 +58 @@
++#include "pcsx2/GS/Renderers/HW/GSTextureReplacements.h"
+@@ -67,0 +69,3 @@
++#if defined(__APPLE__) && !defined(PCSX2_DISABLE_METAL)
++#include "pcsx2/GS/Renderers/Metal/MetalGL.h"
++#endif
+@@ -282,0 +287 @@ namespace LibretroHost
++	static std::string s_boot_error; // transferred to retro_run under s_frame_mutex
+@@ -327,5 +332,7 @@ namespace LibretroHost
+-	// The Metal renderer has no frontend context to render into - libretro
+-	// has none for Metal - so it always runs on the readback path, with the
+-	// GS building its own Metal device and the frontend left on whatever
+-	// driver it runs (Metal included). Set at retro_load_game.
+-	static bool s_metal_readback = false;
++	// Metal owns its device in both modes. The GL context, when requested,
++	// is only a destination for the final image on the frontend thread.
++	static bool s_metal_device = false;
++#if defined(__APPLE__) && !defined(PCSX2_DISABLE_METAL)
++	static retro_hw_render_callback s_metal_gl = {};
++	static bool s_metal_draw_failed = false;
++#endif
+@@ -375,0 +383,5 @@ namespace LibretroHost
++	struct CPUWork
++	{
++		std::function<void()> function;
++		bool* done; // For a blocking call, protected by s_cpu_work_mutex until completion or cancellation.
++	};
+@@ -377 +389,2 @@ namespace LibretroHost
+-	static std::deque<std::function<void()>> s_cpu_work;
++	static std::condition_variable s_cpu_work_completed;
++	static std::deque<CPUWork> s_cpu_work;
+@@ -379 +392 @@ namespace LibretroHost
+-	static std::thread::id s_cpu_thread_id;
++	static thread_local bool s_is_cpu_thread = false;
+@@ -383,3 +396,3 @@ namespace LibretroHost
+-	static constexpr u32 MAX_UPSCALE = 4;
+-	static constexpr u32 MAX_WIDTH = DEFAULT_WIDTH * MAX_UPSCALE;
+-	static constexpr u32 MAX_HEIGHT = DEFAULT_HEIGHT * MAX_UPSCALE;
++	static constexpr u32 MAX_WIDTH = DEFAULT_WIDTH * GSLibretro::kMaxUpscale;
++	// PAL games can render 512 lines even when we report 480 at startup.
++	static constexpr u32 MAX_HEIGHT = GSLibretro::kMaxCanvasHeight;
+@@ -571 +584 @@ namespace LibretroHost
+-	static bool InitializeConfig();
++	static bool InitializeConfig(const char* content);
+@@ -600,0 +614,30 @@ using namespace LibretroHost;
++#if defined(__APPLE__) && !defined(PCSX2_DISABLE_METAL)
++void MetalGL::Publish(GSTexture* source, const GSVector4& uv, u32 width, u32 height, Filter filter)
++{
++	std::unique_lock lock(s_frame_mutex);
++	s_metal_draw_failed = !Draw(source, uv, width, height, filter);
++	s_frame_width = width;
++	s_frame_height = height;
++	s_frame_serial++;
++}
++
++static bool RequestMetalGL()
++{
++	s_metal_gl = {};
++	s_metal_gl.context_type = RETRO_HW_CONTEXT_OPENGL_CORE;
++	s_metal_gl.version_major = 3;
++	s_metal_gl.version_minor = 2;
++	s_metal_gl.bottom_left_origin = true;
++	s_metal_gl.context_reset = MetalGL::ResetContext;
++	s_metal_gl.context_destroy = MetalGL::DestroyContext;
++	if (!s_environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &s_metal_gl) || !s_metal_gl.get_current_framebuffer)
++	{
++		Console.Error("Metal shared presentation needs an OpenGL core frontend.");
++		return false;
++	}
++	s_metal_draw_failed = false;
++	MetalGL::Active = true;
++	return true;
++}
++#endif
++
+@@ -650 +693 @@ RenderAPI LibretroGetRenderAPI()
+-	if (s_metal_readback)
++	if (s_metal_device)
+@@ -705 +748 @@ static void ShutdownCoreAtExit()
+-bool LibretroHost::InitializeConfig()
++bool LibretroHost::InitializeConfig(const char* content)
+@@ -840,0 +884,16 @@ bool LibretroHost::InitializeConfig()
++	// The folder next to the game can be read-only. Only replacement
++	// lookups use it, so dumping a texture still writes to system/pcsx2.
++	std::string replacements;
++	retro_variable pack = {"pcsx2_texture_replacements", nullptr};
++	if (s_environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &pack) && pack.value)
++	{
++		const bool adjacent = std::strcmp(pack.value, "content") == 0;
++		if (content && adjacent)
++			replacements = Path::Combine(Path::GetDirectory(content), "textures");
++		if (adjacent || std::strcmp(pack.value, "system") == 0)
++			si.SetBoolValue("EmuCore/GS", "LoadTextureReplacements", true);
++		else if (std::strcmp(pack.value, "disabled") == 0)
++			si.SetBoolValue("EmuCore/GS", "LoadTextureReplacements", false);
++	}
++	GSTextureReplacements::SetReplacementDirectory(std::move(replacements));
++
+@@ -1194 +1253 @@ void LibretroHost::ReadCoreOptions(bool startup)
+-	else if (std::strcmp(renderer, "metal") == 0)
++	else if (std::strcmp(renderer, "metal") == 0 || std::strcmp(renderer, "metal-gl") == 0)
+@@ -1217 +1276 @@ void LibretroHost::ReadCoreOptions(bool startup)
+-	if (s_metal_readback && renderer_type != GSRendererType::SW)
++	if (s_metal_device && renderer_type != GSRendererType::SW)
+@@ -1262 +1321 @@ void LibretroHost::ReadCoreOptions(bool startup)
+-	const u32 upscale = std::clamp<u32>(StringUtil::FromChars<u32>(get_option("pcsx2_upscale_multiplier", "1")).value_or(1), 1, MAX_UPSCALE);
++	const u32 upscale = std::clamp<u32>(StringUtil::FromChars<u32>(get_option("pcsx2_upscale_multiplier", "1")).value_or(1), 1, GSLibretro::kMaxUpscale);
+@@ -1573,0 +1633,19 @@ void LibretroHost::ReadCoreOptions(bool startup)
++// Only the CPU thread can retire work. Once a callback has started it may
++// still be writing to the caller's buffer, even if the frontend stops the VM.
++static void CancelPendingCPUWork()
++{
++	std::deque<CPUWork> cancelled;
++	{
++		std::unique_lock lock(s_cpu_work_mutex);
++		s_running.store(false, std::memory_order_release);
++		cancelled.swap(s_cpu_work);
++		s_cpu_work_pending.store(false, std::memory_order_release);
++		for (CPUWork& work : cancelled)
++		{
++			if (work.done)
++				*work.done = true;
++		}
++	}
++	s_cpu_work_completed.notify_all();
++}
++
+@@ -1576 +1654 @@ void LibretroHost::CPUThreadMain()
+-	s_cpu_thread_id = std::this_thread::get_id();
++	s_is_cpu_thread = true;
+@@ -1590,0 +1669,3 @@ void LibretroHost::CPUThreadMain()
++			{
++				lock.unlock();
++				CancelPendingCPUWork();
+@@ -1591,0 +1673 @@ void LibretroHost::CPUThreadMain()
++			}
+@@ -1603,0 +1686 @@ void LibretroHost::CPUThreadMain()
++		std::string boot_error;
+@@ -1606,0 +1690 @@ void LibretroHost::CPUThreadMain()
++			Error error;
+@@ -1608 +1692 @@ void LibretroHost::CPUThreadMain()
+-			if (VMManager::Initialize(s_boot_params) == VMBootResult::StartupSuccess)
++			if (VMManager::Initialize(s_boot_params, &error) == VMBootResult::StartupSuccess)
+@@ -1653,0 +1738,3 @@ void LibretroHost::CPUThreadMain()
++				boot_error = error.GetDescription();
++				if (boot_error.empty())
++					boot_error = "Failed to start the virtual machine.";
+@@ -1655,0 +1743,4 @@ void LibretroHost::CPUThreadMain()
++		else
++		{
++			boot_error = "Failed to initialize the emulation thread.";
++		}
+@@ -1657 +1748,3 @@ void LibretroHost::CPUThreadMain()
+-		s_running.store(false, std::memory_order_release);
++		// A failed boot never reaches the first vsync that would service
++		// an early save request. No work may cross into the next game.
++		CancelPendingCPUWork();
+@@ -1661,0 +1755 @@ void LibretroHost::CPUThreadMain()
++			s_boot_error = std::move(boot_error);
+@@ -1680 +1774 @@ void LibretroHost::DrainCPUWork()
+-	std::deque<std::function<void()>> work;
++	std::deque<CPUWork> work;
+@@ -1686,2 +1780,10 @@ void LibretroHost::DrainCPUWork()
+-	for (auto& fn : work)
+-		fn();
++	for (CPUWork& item : work)
++	{
++		item.function();
++		if (item.done)
++		{
++			std::unique_lock lock(s_cpu_work_mutex);
++			*item.done = true;
++			s_cpu_work_completed.notify_all();
++		}
++	}
+@@ -2060,2 +2162,2 @@ void retro_get_system_av_info(struct retro_system_av_info* info)
+-	// The HW-render canvas is aspect-expanded and can exceed the plain upscale
+-	// rectangle, so advertise the frontend the larger backbuffer bound.
++	// Reserve the full range up front so we can change scale during play
++	// without renegotiating the graphics context.
+@@ -2557 +2659 @@ bool retro_load_game(const struct retro_game_info* game)
+-	if (!InitializeConfig())
++	if (!InitializeConfig(no_content ? nullptr : game->path))
+@@ -2576 +2678 @@ bool retro_load_game(const struct retro_game_info* game)
+-		s_metal_readback = false;
++		s_metal_device = false;
+@@ -2580 +2682 @@ bool retro_load_game(const struct retro_game_info* game)
+-		else if (std::strcmp(renderer, "metal") == 0)
++		else if (std::strcmp(renderer, "metal") == 0 || std::strcmp(renderer, "metal-gl") == 0)
+@@ -2583 +2685,3 @@ bool retro_load_game(const struct retro_game_info* game)
+-			s_metal_readback = true;
++			s_metal_device = true;
++			if (std::strcmp(renderer, "metal-gl") == 0 && !RequestMetalGL())
++				return false;
+@@ -2799,0 +2904 @@ bool retro_load_game(const struct retro_game_info* game)
++		s_boot_error.clear();
+@@ -2921,0 +3027,4 @@ void retro_unload_game(void)
++#if defined(__APPLE__) && !defined(PCSX2_DISABLE_METAL)
++	if (MetalGL::Active)
++		MetalGL::Shutdown();
++#endif
+@@ -3761 +3870,21 @@ void retro_run(void)
+-		// VM is gone (failed boot or shutdown); present black
++		// Boot completes asynchronously, after retro_load_game has returned
++		// success. Notify the frontend on its own thread, outside the lock.
++		std::string error;
++		{
++			std::unique_lock lock(s_frame_mutex);
++			error.swap(s_boot_error);
++		}
++		if (!error.empty())
++		{
++			retro_message_ext message = {error.c_str(), 5000, 3, RETRO_LOG_ERROR,
++				RETRO_MESSAGE_TARGET_ALL, RETRO_MESSAGE_TYPE_NOTIFICATION, -1};
++			if (!s_environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE_EXT, &message))
++			{
++				retro_message legacy = {error.c_str(), 300};
++				s_environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &legacy);
++			}
++			s_environ_cb(RETRO_ENVIRONMENT_SHUTDOWN, nullptr);
++			return;
++		}
++
++		// No game is running during normal shutdown.
+@@ -4145 +4274,17 @@ void retro_run(void)
+-			s_video_cb(s_frame_pixels.data(), s_frame_width, s_frame_height, s_frame_width * sizeof(u32));
++#if defined(__APPLE__) && !defined(PCSX2_DISABLE_METAL)
++			if (MetalGL::Active)
++			{
++				if (s_metal_draw_failed || !MetalGL::Blit(static_cast<u32>(s_metal_gl.get_current_framebuffer())))
++				{
++					retro_message message = {"Could not present the Metal frame to OpenGL.", 300};
++					Console.Error(message.msg);
++					lock.unlock();
++					s_environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
++					s_environ_cb(RETRO_ENVIRONMENT_SHUTDOWN, nullptr);
++					return;
++				}
++				s_video_cb(RETRO_HW_FRAME_BUFFER_VALID, s_frame_width, s_frame_height, 0);
++			}
++			else
++#endif
++				s_video_cb(s_frame_pixels.data(), s_frame_width, s_frame_height, s_frame_width * sizeof(u32));
+@@ -4450 +4595 @@ void Host::RunOnCPUThread(std::function<void()> function, bool block /* = false
+-	if (std::this_thread::get_id() == s_cpu_thread_id)
++	if (s_is_cpu_thread)
+@@ -4456,8 +4601,5 @@ void Host::RunOnCPUThread(std::function<void()> function, bool block /* = false
+-	if (!block)
+-	{
+-		{
+-			std::unique_lock lock(s_cpu_work_mutex);
+-			s_cpu_work.push_back(std::move(function));
+-			s_cpu_work_pending.store(true, std::memory_order_release);
+-		}
+-		s_frame_cv.notify_all(); // wake the CPU thread if it's parked
++	bool done = false;
++	std::unique_lock lock(s_cpu_work_mutex);
++	// Check under the same lock as cancellation so a failed session
++	// cannot leave a late request waiting on an empty CPU thread.
++	if (!s_running.load(std::memory_order_acquire))
+@@ -4465 +4606,0 @@ void Host::RunOnCPUThread(std::function<void()> function, bool block /* = false
+-	}
+@@ -4467,14 +4608,2 @@ void Host::RunOnCPUThread(std::function<void()> function, bool block /* = false
+-	// blocking variant: wait for the CPU thread to drain the queue
+-	std::mutex done_mutex;
+-	std::condition_variable done_cv;
+-	bool done = false;
+-	{
+-		std::unique_lock lock(s_cpu_work_mutex);
+-		s_cpu_work.push_back([&]() {
+-			function();
+-			std::unique_lock dlock(done_mutex);
+-			done = true;
+-			done_cv.notify_all();
+-		});
+-		s_cpu_work_pending.store(true, std::memory_order_release);
+-	}
++	s_cpu_work.push_back({std::move(function), block ? &done : nullptr});
++	s_cpu_work_pending.store(true, std::memory_order_release);
+@@ -4482,2 +4611,2 @@ void Host::RunOnCPUThread(std::function<void()> function, bool block /* = false
+-	std::unique_lock dlock(done_mutex);
+-	done_cv.wait(dlock, [&]() { return done; });
++	if (block)
++		s_cpu_work_completed.wait(lock, [&done]() { return done; });
+diff --git a/pcee2-libretro/libretro_core_options.h b/pcee2-libretro/libretro_core_options.h
+index ce41b69f1b1756e3fc1e4357ff760da64085d8cf..29d0839e7138e45501732db0ec47fedbb046aeec 100644
+--- a/pcee2-libretro/libretro_core_options.h
++++ b/pcee2-libretro/libretro_core_options.h
+@@ -93,0 +94 @@ struct retro_core_option_v2_definition option_defs_us[] = {
++			{"metal-gl", "Metal (OpenGL shared surface, experimental)"},
+@@ -127 +128,2 @@ struct retro_core_option_v2_definition option_defs_us[] = {
+-			{"4", "4x Native (2560x1920)"}, {NULL, NULL}},
++			{"4", "4x Native (2560x1920)"}, {"5", "5x Native (3200x2400)"}, {"6", "6x Native (3840x2880)"},
++			{NULL, NULL}},
+@@ -243,0 +246,3 @@ struct retro_core_option_v2_definition option_defs_us[] = {
++	{"pcsx2_texture_replacements", "Texture Replacements", NULL,
++		"Load textures from system/pcsx2/textures or a textures folder beside the game. Use SERIAL.zip or SERIAL/replacements. Default follows PCSX2.ini. Restart the content after changing this setting.",
++		NULL, "graphics", {{"auto", "Default"}, {"disabled", "Disabled"}, {"system", "System"}, {"content", "Next to content"}, {NULL, NULL}}, "auto"},
+diff --git a/pcee2-libretro/libretro_core_options_intl.h b/pcee2-libretro/libretro_core_options_intl.h
+index f36f76b1b58c995f7fd5a1ce4d05133d0d505748..463a92e1a98891b72ae24dc354cf2aaedf8528d4 100644
+--- a/pcee2-libretro/libretro_core_options_intl.h
++++ b/pcee2-libretro/libretro_core_options_intl.h
+@@ -299,0 +300 @@ struct retro_core_option_v2_definition option_defs_ar[] = {
++			{"metal-gl", NULL},
+@@ -333 +334 @@ struct retro_core_option_v2_definition option_defs_ar[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_AR}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_AR}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -447,0 +449,2 @@ struct retro_core_option_v2_definition option_defs_ar[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -789,0 +793 @@ struct retro_core_option_v2_definition option_defs_ast[] = {
++			{"metal-gl", NULL},
+@@ -823 +827 @@ struct retro_core_option_v2_definition option_defs_ast[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_AST}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_AST}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -937,0 +942,2 @@ struct retro_core_option_v2_definition option_defs_ast[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -1279,0 +1286 @@ struct retro_core_option_v2_definition option_defs_be[] = {
++			{"metal-gl", NULL},
+@@ -1313 +1320 @@ struct retro_core_option_v2_definition option_defs_be[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_BE}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_BE}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -1427,0 +1435,2 @@ struct retro_core_option_v2_definition option_defs_be[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -1769,0 +1779 @@ struct retro_core_option_v2_definition option_defs_bg[] = {
++			{"metal-gl", NULL},
+@@ -1803 +1813 @@ struct retro_core_option_v2_definition option_defs_bg[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_BG}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_BG}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -1917,0 +1928,2 @@ struct retro_core_option_v2_definition option_defs_bg[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -2259,0 +2272 @@ struct retro_core_option_v2_definition option_defs_ca[] = {
++			{"metal-gl", NULL},
+@@ -2293 +2306 @@ struct retro_core_option_v2_definition option_defs_ca[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_CA}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_CA}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -2407,0 +2421,2 @@ struct retro_core_option_v2_definition option_defs_ca[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -2749,0 +2765 @@ struct retro_core_option_v2_definition option_defs_chs[] = {
++			{"metal-gl", NULL},
+@@ -2783 +2799 @@ struct retro_core_option_v2_definition option_defs_chs[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_CHS}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_CHS}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -2897,0 +2914,2 @@ struct retro_core_option_v2_definition option_defs_chs[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -3239,0 +3258 @@ struct retro_core_option_v2_definition option_defs_cht[] = {
++			{"metal-gl", NULL},
+@@ -3273 +3292 @@ struct retro_core_option_v2_definition option_defs_cht[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_CHT}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_CHT}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -3387,0 +3407,2 @@ struct retro_core_option_v2_definition option_defs_cht[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -3729,0 +3751 @@ struct retro_core_option_v2_definition option_defs_cs[] = {
++			{"metal-gl", NULL},
+@@ -3763 +3785 @@ struct retro_core_option_v2_definition option_defs_cs[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_CS}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_CS}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -3877,0 +3900,2 @@ struct retro_core_option_v2_definition option_defs_cs[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -4219,0 +4244 @@ struct retro_core_option_v2_definition option_defs_cy[] = {
++			{"metal-gl", NULL},
+@@ -4253 +4278 @@ struct retro_core_option_v2_definition option_defs_cy[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_CY}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_CY}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -4367,0 +4393,2 @@ struct retro_core_option_v2_definition option_defs_cy[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -4709,0 +4737 @@ struct retro_core_option_v2_definition option_defs_da[] = {
++			{"metal-gl", NULL},
+@@ -4743 +4771 @@ struct retro_core_option_v2_definition option_defs_da[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_DA}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_DA}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -4857,0 +4886,2 @@ struct retro_core_option_v2_definition option_defs_da[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -5199,0 +5230 @@ struct retro_core_option_v2_definition option_defs_de[] = {
++			{"metal-gl", NULL},
+@@ -5233 +5264 @@ struct retro_core_option_v2_definition option_defs_de[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_DE}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_DE}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -5347,0 +5379,2 @@ struct retro_core_option_v2_definition option_defs_de[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -5689,0 +5723 @@ struct retro_core_option_v2_definition option_defs_el[] = {
++			{"metal-gl", NULL},
+@@ -5723 +5757 @@ struct retro_core_option_v2_definition option_defs_el[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_EL}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_EL}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -5837,0 +5872,2 @@ struct retro_core_option_v2_definition option_defs_el[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -6179,0 +6216 @@ struct retro_core_option_v2_definition option_defs_en[] = {
++			{"metal-gl", NULL},
+@@ -6213 +6250 @@ struct retro_core_option_v2_definition option_defs_en[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_EN}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_EN}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -6327,0 +6365,2 @@ struct retro_core_option_v2_definition option_defs_en[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -6669,0 +6709 @@ struct retro_core_option_v2_definition option_defs_eo[] = {
++			{"metal-gl", NULL},
+@@ -6703 +6743 @@ struct retro_core_option_v2_definition option_defs_eo[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_EO}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_EO}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -6817,0 +6858,2 @@ struct retro_core_option_v2_definition option_defs_eo[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -7159,0 +7202 @@ struct retro_core_option_v2_definition option_defs_es[] = {
++			{"metal-gl", NULL},
+@@ -7193 +7236 @@ struct retro_core_option_v2_definition option_defs_es[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_ES}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_ES}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -7307,0 +7351,2 @@ struct retro_core_option_v2_definition option_defs_es[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -7649,0 +7695 @@ struct retro_core_option_v2_definition option_defs_fa[] = {
++			{"metal-gl", NULL},
+@@ -7683 +7729 @@ struct retro_core_option_v2_definition option_defs_fa[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_FA}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_FA}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -7797,0 +7844,2 @@ struct retro_core_option_v2_definition option_defs_fa[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -8139,0 +8188 @@ struct retro_core_option_v2_definition option_defs_fi[] = {
++			{"metal-gl", NULL},
+@@ -8173 +8222 @@ struct retro_core_option_v2_definition option_defs_fi[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_FI}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_FI}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -8287,0 +8337,2 @@ struct retro_core_option_v2_definition option_defs_fi[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -8629,0 +8681 @@ struct retro_core_option_v2_definition option_defs_fr[] = {
++			{"metal-gl", NULL},
+@@ -8663 +8715 @@ struct retro_core_option_v2_definition option_defs_fr[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_FR}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_FR}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -8777,0 +8830,2 @@ struct retro_core_option_v2_definition option_defs_fr[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -9119,0 +9174 @@ struct retro_core_option_v2_definition option_defs_ga[] = {
++			{"metal-gl", NULL},
+@@ -9153 +9208 @@ struct retro_core_option_v2_definition option_defs_ga[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_GA}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_GA}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -9267,0 +9323,2 @@ struct retro_core_option_v2_definition option_defs_ga[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -9609,0 +9667 @@ struct retro_core_option_v2_definition option_defs_gl[] = {
++			{"metal-gl", NULL},
+@@ -9643 +9701 @@ struct retro_core_option_v2_definition option_defs_gl[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_GL}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_GL}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -9757,0 +9816,2 @@ struct retro_core_option_v2_definition option_defs_gl[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -10099,0 +10160 @@ struct retro_core_option_v2_definition option_defs_he[] = {
++			{"metal-gl", NULL},
+@@ -10133 +10194 @@ struct retro_core_option_v2_definition option_defs_he[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_HE}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_HE}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -10247,0 +10309,2 @@ struct retro_core_option_v2_definition option_defs_he[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -10589,0 +10653 @@ struct retro_core_option_v2_definition option_defs_hr[] = {
++			{"metal-gl", NULL},
+@@ -10623 +10687 @@ struct retro_core_option_v2_definition option_defs_hr[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_HR}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_HR}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -10737,0 +10802,2 @@ struct retro_core_option_v2_definition option_defs_hr[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -11079,0 +11146 @@ struct retro_core_option_v2_definition option_defs_hu[] = {
++			{"metal-gl", NULL},
+@@ -11113 +11180 @@ struct retro_core_option_v2_definition option_defs_hu[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_HU}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_HU}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -11227,0 +11295,2 @@ struct retro_core_option_v2_definition option_defs_hu[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -11569,0 +11639 @@ struct retro_core_option_v2_definition option_defs_id[] = {
++			{"metal-gl", NULL},
+@@ -11603 +11673 @@ struct retro_core_option_v2_definition option_defs_id[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_ID}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_ID}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -11717,0 +11788,2 @@ struct retro_core_option_v2_definition option_defs_id[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -12059,0 +12132 @@ struct retro_core_option_v2_definition option_defs_it[] = {
++			{"metal-gl", NULL},
+@@ -12093 +12166 @@ struct retro_core_option_v2_definition option_defs_it[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_IT}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_IT}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -12207,0 +12281,2 @@ struct retro_core_option_v2_definition option_defs_it[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -12549,0 +12625 @@ struct retro_core_option_v2_definition option_defs_ja[] = {
++			{"metal-gl", NULL},
+@@ -12583 +12659 @@ struct retro_core_option_v2_definition option_defs_ja[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_JA}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_JA}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -12697,0 +12774,2 @@ struct retro_core_option_v2_definition option_defs_ja[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -13039,0 +13118 @@ struct retro_core_option_v2_definition option_defs_ko[] = {
++			{"metal-gl", NULL},
+@@ -13073 +13152 @@ struct retro_core_option_v2_definition option_defs_ko[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_KO}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_KO}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -13187,0 +13267,2 @@ struct retro_core_option_v2_definition option_defs_ko[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -13529,0 +13611 @@ struct retro_core_option_v2_definition option_defs_nl[] = {
++			{"metal-gl", NULL},
+@@ -13563 +13645 @@ struct retro_core_option_v2_definition option_defs_nl[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_NL}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_NL}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -13677,0 +13760,2 @@ struct retro_core_option_v2_definition option_defs_nl[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -14019,0 +14104 @@ struct retro_core_option_v2_definition option_defs_no[] = {
++			{"metal-gl", NULL},
+@@ -14053 +14138 @@ struct retro_core_option_v2_definition option_defs_no[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_NO}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_NO}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -14167,0 +14253,2 @@ struct retro_core_option_v2_definition option_defs_no[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -14509,0 +14597 @@ struct retro_core_option_v2_definition option_defs_or[] = {
++			{"metal-gl", NULL},
+@@ -14543 +14631 @@ struct retro_core_option_v2_definition option_defs_or[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_OR}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_OR}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -14657,0 +14746,2 @@ struct retro_core_option_v2_definition option_defs_or[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -14999,0 +15090 @@ struct retro_core_option_v2_definition option_defs_pl[] = {
++			{"metal-gl", NULL},
+@@ -15033 +15124 @@ struct retro_core_option_v2_definition option_defs_pl[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_PL}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_PL}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -15147,0 +15239,2 @@ struct retro_core_option_v2_definition option_defs_pl[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -15489,0 +15583 @@ struct retro_core_option_v2_definition option_defs_pt_br[] = {
++			{"metal-gl", NULL},
+@@ -15523 +15617 @@ struct retro_core_option_v2_definition option_defs_pt_br[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_PT_BR}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_PT_BR}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -15637,0 +15732,2 @@ struct retro_core_option_v2_definition option_defs_pt_br[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -15979,0 +16076 @@ struct retro_core_option_v2_definition option_defs_pt_pt[] = {
++			{"metal-gl", NULL},
+@@ -16013 +16110 @@ struct retro_core_option_v2_definition option_defs_pt_pt[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_PT_PT}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_PT_PT}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -16127,0 +16225,2 @@ struct retro_core_option_v2_definition option_defs_pt_pt[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -16469,0 +16569 @@ struct retro_core_option_v2_definition option_defs_ru[] = {
++			{"metal-gl", NULL},
+@@ -16503 +16603 @@ struct retro_core_option_v2_definition option_defs_ru[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_RU}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_RU}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -16617,0 +16718,2 @@ struct retro_core_option_v2_definition option_defs_ru[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -16959,0 +17062 @@ struct retro_core_option_v2_definition option_defs_sk[] = {
++			{"metal-gl", NULL},
+@@ -16993 +17096 @@ struct retro_core_option_v2_definition option_defs_sk[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_SK}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_SK}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -17107,0 +17211,2 @@ struct retro_core_option_v2_definition option_defs_sk[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -17449,0 +17555 @@ struct retro_core_option_v2_definition option_defs_sr[] = {
++			{"metal-gl", NULL},
+@@ -17483 +17589 @@ struct retro_core_option_v2_definition option_defs_sr[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_SR}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_SR}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -17597,0 +17704,2 @@ struct retro_core_option_v2_definition option_defs_sr[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -17939,0 +18048 @@ struct retro_core_option_v2_definition option_defs_sv[] = {
++			{"metal-gl", NULL},
+@@ -17973 +18082 @@ struct retro_core_option_v2_definition option_defs_sv[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_SV}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_SV}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -18087,0 +18197,2 @@ struct retro_core_option_v2_definition option_defs_sv[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -18429,0 +18541 @@ struct retro_core_option_v2_definition option_defs_th[] = {
++			{"metal-gl", NULL},
+@@ -18463 +18575 @@ struct retro_core_option_v2_definition option_defs_th[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_TH}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_TH}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -18577,0 +18690,2 @@ struct retro_core_option_v2_definition option_defs_th[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -18919,0 +19034 @@ struct retro_core_option_v2_definition option_defs_tr[] = {
++			{"metal-gl", NULL},
+@@ -18953 +19068 @@ struct retro_core_option_v2_definition option_defs_tr[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_TR}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_TR}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -19067,0 +19183,2 @@ struct retro_core_option_v2_definition option_defs_tr[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -19409,0 +19527 @@ struct retro_core_option_v2_definition option_defs_tt[] = {
++			{"metal-gl", NULL},
+@@ -19443 +19561 @@ struct retro_core_option_v2_definition option_defs_tt[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_TT}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_TT}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -19557,0 +19676,2 @@ struct retro_core_option_v2_definition option_defs_tt[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -19899,0 +20020 @@ struct retro_core_option_v2_definition option_defs_uk[] = {
++			{"metal-gl", NULL},
+@@ -19933 +20054 @@ struct retro_core_option_v2_definition option_defs_uk[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_UK}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_UK}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -20047,0 +20169,2 @@ struct retro_core_option_v2_definition option_defs_uk[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -20389,0 +20513 @@ struct retro_core_option_v2_definition option_defs_val[] = {
++			{"metal-gl", NULL},
+@@ -20423 +20547 @@ struct retro_core_option_v2_definition option_defs_val[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_VAL}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_VAL}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -20537,0 +20662,2 @@ struct retro_core_option_v2_definition option_defs_val[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
+@@ -20879,0 +21006 @@ struct retro_core_option_v2_definition option_defs_vn[] = {
++			{"metal-gl", NULL},
+@@ -20913 +21040 @@ struct retro_core_option_v2_definition option_defs_vn[] = {
+-			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_VN}, {NULL, NULL}},
++			{"4", OPTION_VAL_4_PCSX2_UPSCALE_MULTIPLIER_VN}, {"5", NULL}, {"6", NULL}, {NULL, NULL}},
+@@ -21027,0 +21155,2 @@ struct retro_core_option_v2_definition option_defs_vn[] = {
++	{"pcsx2_texture_replacements", NULL, NULL, NULL, NULL, "graphics",
++		{{"auto", NULL}, {"disabled", NULL}, {"system", NULL}, {"content", NULL}, {NULL, NULL}}, "auto"},
