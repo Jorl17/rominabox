@@ -221,7 +221,12 @@ fn estimate(file: &mut File, bytes: u64, hunk: usize) -> io::Result<u64> {
     let mut sum = 0.0;
     let mut squares = 0.0;
     for index in 0..count {
-        let offset = (index * 2 + 1) * hunks / (2 * count) * hunk as u64;
+        // A regular interval can coincide with padding in every region.
+        // Vary the position within each region, repeatably for each export.
+        let first = index * hunks / count;
+        let width = (index + 1) * hunks / count - first;
+        let within = u64::from(crc32fast::hash(&index.to_le_bytes())) % width;
+        let offset = (first + within) * hunk as u64;
         file.seek(SeekFrom::Start(offset))?;
         let n = (bytes - offset).min(hunk as u64) as usize;
         file.read_exact(&mut buffer[..n])?;
