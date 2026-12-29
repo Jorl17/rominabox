@@ -52,40 +52,69 @@ struct Entry {
     ends: [u8; 32],
 }
 
-/// Pass reads through, and compute the SHA-256 of every byte read.
-struct Hashing<R> {
+/// Leave space for the executable metadata even after the last frame.
+/// No write to the output file can take it across the limit.
+pub(super) const PROGRAM_LIMIT: u64 = (1 << 32) - (16 << 20);
+
+/// The encoder unwraps errors from Read and Write. Stop feeding it after a
+/// failed operation or cancellation and return the original error to the author.
+struct Encoding<'a> {
+    cancelled: &'a AtomicBool,
+    error: std::cell::Cell<Option<io::Error>>,
+    full: std::cell::Cell<bool>,
+}
+
+struct Hashing<'a, R> {
     inner: R,
     hash: Sha256,
     read: u64,
+    state: &'a Encoding<'a>,
 }
 
-impl<R: Read> Read for Hashing<R> {
+impl<R: Read> Read for Hashing<'_, R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let count = self.inner.read(buffer)?;
+        if self.state.full.get() || self.state.cancelled.load(Ordering::Relaxed) {
+            return Ok(0);
+        }
+        let count = match self.inner.read(buffer) {
+            Ok(count) => count,
+            Err(error) => {
+                self.state.error.set(Some(error));
+                self.state.full.set(true);
+                return Ok(0);
+            }
+        };
         self.hash.update(&buffer[..count]);
         self.read += count as u64;
         Ok(count)
     }
 }
 
-/// Pass writes through, and count the bytes written.
-struct Counting<W> {
+struct Counting<'a, W> {
     inner: W,
     written: u64,
+    limit: u64,
+    state: &'a Encoding<'a>,
 }
 
-impl<W: Write> Write for Counting<W> {
+impl<W: Write> Write for Counting<'_, W> {
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        let count = self.inner.write(buffer)?;
-        self.written += count as u64;
-        Ok(count)
+        if self.state.full.get() || buffer.len() as u64 > self.limit - self.written {
+            self.state.full.set(true);
+        } else if let Err(error) = self.inner.write_all(buffer) {
+            self.state.error.set(Some(error));
+            self.state.full.set(true);
+        } else {
+            self.written += buffer.len() as u64;
+        }
+        Ok(buffer.len())
     }
     fn flush(&mut self) -> io::Result<()> {
         self.inner.flush()
     }
 }
 
-fn ends_of(path: &Path, size: u64) -> io::Result<[u8; 32]> {
+pub(super) fn ends_of(path: &Path, size: u64) -> io::Result<[u8; 32]> {
     let mut file = File::open(path)?;
     let mut hash = Sha256::new();
     let head = size.min(END);
@@ -102,7 +131,7 @@ fn ends_of(path: &Path, size: u64) -> io::Result<[u8; 32]> {
 
 /// Every file under `folder` except `launcher`, by its path under `folder`
 /// with "/", in a fixed order.
-fn files(folder: &Path, launcher: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+pub(super) fn files(folder: &Path, launcher: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     let mut found = Vec::new();
     let mut waiting = vec![folder.to_path_buf()];
     while let Some(directory) = waiting.pop() {
@@ -126,6 +155,67 @@ fn files(folder: &Path, launcher: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     }
     found.sort();
     Ok(found)
+}
+
+pub(super) fn compressed(path: &Path) -> bool {
+    let ext = path.extension().unwrap_or_default().to_string_lossy();
+    matches!(ext.to_ascii_lowercase().as_str(), "chd" | "zip" | "7z" | "gz" | "zst" | "rvz" | "cso")
+}
+
+/// Count the launcher, all staged files, index entries, frame overhead and
+/// dialog assets. For marginal exports only, sample large raw files. Using the
+/// least compressible sample and reserving extra space favours a Data folder.
+pub(super) fn fits(
+    app: &Path,
+    launcher: &Path,
+    limit: u64,
+    cancelled: &AtomicBool,
+) -> Result<bool, ExportError> {
+    let mut budget = limit.saturating_sub(limit / 20);
+    let mut total = fs::metadata(launcher).map_err(failed(launcher))?.len()
+        + (DIALOG_FONT.len() + DIALOG_LOGO.len()) as u64 + 4096;
+    let mut samples = Vec::new();
+    for (name, path) in files(app, launcher).map_err(failed(app))? {
+        let size = fs::metadata(&path).map_err(failed(&path))?.len();
+        total = total.saturating_add(size + size / 128 + name.len() as u64 + 160);
+        if size >= 64 << 20 && !compressed(&path) {
+            samples.push((size, path));
+        }
+    }
+    if total <= budget {
+        return Ok(true);
+    }
+    if total > limit.saturating_mul(2) {
+        return Ok(false);
+    }
+    budget = budget.saturating_sub(limit / 20);
+    for (size, path) in samples {
+        super::check_cancelled(cancelled)?;
+        let estimate = sampled_size(&path, size, cancelled)?;
+        total -= size.saturating_sub(estimate);
+        if total <= budget {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn sampled_size(path: &Path, size: u64, cancelled: &AtomicBool) -> Result<u64, ExportError> {
+    const SAMPLE: u64 = 256 << 10;
+    let mut file = File::open(path).map_err(failed(path))?;
+    let mut data = vec![0; SAMPLE as usize];
+    let mut largest = 0;
+    for part in 0..17 {
+        super::check_cancelled(cancelled)?;
+        file.seek(SeekFrom::Start((size - SAMPLE) * part / 16)).map_err(failed(path))?;
+        file.read_exact(&mut data).map_err(failed(path))?;
+        let packed = ruzstd::encoding::compress_to_vec(&data[..], ruzstd::encoding::CompressionLevel::Fastest);
+        largest = largest.max(packed.len() as u64);
+        if largest >= SAMPLE {
+            return Ok(size);
+        }
+    }
+    Ok(size * largest.max(SAMPLE / 2) / SAMPLE)
 }
 
 fn is_program(path: &str) -> bool {
@@ -156,12 +246,29 @@ pub(crate) fn pack(
     destination: &Path,
     cancelled: &AtomicBool,
 ) -> Result<(), ExportError> {
+    if !pack_with_limit(folder, launcher, runtime, destination, cancelled, PROGRAM_LIMIT)? {
+        return Err(ExportError::new(ErrorStage::Sign, "The player and its support files are too large for a Windows program."));
+    }
+    Ok(())
+}
+
+pub(super) fn pack_with_limit(
+    folder: &Path,
+    launcher: &Path,
+    runtime: &str,
+    destination: &Path,
+    cancelled: &AtomicBool,
+    limit: u64,
+) -> Result<bool, ExportError> {
+    let state = Encoding { cancelled, error: Default::default(), full: Default::default() };
     let stage = ErrorStage::Sign;
     let head = fs::read(launcher).map_err(failed(launcher))?;
     let head_hash: [u8; 32] = Sha256::digest(&head).into();
     let mut output = Counting {
         inner: BufWriter::new(File::create(destination).map_err(failed(destination))?),
         written: 0,
+        limit,
+        state: &state,
     };
     output.write_all(&head).map_err(failed(destination))?;
 
@@ -176,8 +283,21 @@ pub(crate) fn pack(
             inner: BufReader::new(File::open(&path).map_err(failed(&path))?),
             hash: Sha256::new(),
             read: 0,
+            state: &state,
         };
-        ruzstd::encoding::compress(&mut reading, &mut output, ruzstd::encoding::CompressionLevel::Fastest);
+        let level = if compressed(&path) {
+            ruzstd::encoding::CompressionLevel::Uncompressed
+        } else {
+            ruzstd::encoding::CompressionLevel::Fastest
+        };
+        ruzstd::encoding::compress(&mut reading, &mut output, level);
+        super::check_cancelled(cancelled)?;
+        if let Some(error) = state.error.take() {
+            return Err(failed(&path)(error));
+        }
+        if state.full.get() {
+            return Ok(false);
+        }
         if reading.read != size {
             return Err(ExportError::new(stage, format!("{} changed while it was packed", path.display())));
         }
@@ -235,7 +355,11 @@ pub(crate) fn pack(
     output.write_all(&(index.len() as u64).to_le_bytes()).map_err(failed(destination))?;
     output.write_all(TRAILER_MAGIC).map_err(failed(destination))?;
     output.flush().map_err(failed(destination))?;
-    Ok(())
+    if let Some(error) = state.error.take() {
+        return Err(failed(destination)(error));
+    }
+    let bytes = fs::metadata(destination).map_err(failed(destination))?.len();
+    Ok(!state.full.get() && bytes == output.written && bytes <= limit)
 }
 
 /// Reads the index of a pack from its start.

@@ -44,6 +44,8 @@ pub(super) struct WindowsPackager {
     launcher: PathBuf,
     core: PathBuf,
     identity: String,
+    preferences: super::WindowsContent,
+    supporting: Option<PathBuf>,
 }
 
 impl WindowsPackager {
@@ -120,6 +122,7 @@ impl Packager for WindowsPackager {
         _staging: &Path,
     ) -> Result<(), ExportError> {
         self.identity = identity.to_string();
+        self.preferences = request.game.windows_content;
         let default_icon = icons::default_icon_path(&request.runtime_kit);
         let icon = request
             .game.icon
@@ -147,8 +150,10 @@ impl Packager for WindowsPackager {
         Ok(())
     }
 
-    /// Pack the laid-out folder into one program, which we unpack on its
-    /// first launch.
+    fn supporting_folder(&self) -> Option<&Path> {
+        self.supporting.as_deref()
+    }
+
     fn deliver(
         &mut self,
         app: &Path,
@@ -157,13 +162,18 @@ impl Packager for WindowsPackager {
         cancelled: &AtomicBool,
     ) -> Result<PathBuf, ExportError> {
         let program = staging.join(name);
-        super::windows_pack::pack(
-            app,
-            &self.launcher,
-            &super::launch_plan::runtime_folder(&self.identity),
-            &program,
-            cancelled,
-        )?;
+        let runtime = super::launch_plan::runtime_folder(&self.identity);
+        let content = self.resources.join("content");
+        let budget = super::windows_pack::PROGRAM_LIMIT;
+        let embedded = self.preferences.layout == super::ContentLayout::Automatic
+            && super::windows_pack::fits(app, &self.launcher, budget, cancelled)?
+            && super::windows_pack::pack_with_limit(app, &self.launcher, &runtime, &program, cancelled, budget)?;
+        if !embedded {
+            self.supporting = Some(super::supporting::detach(
+                &content, &program, &self.identity, self.preferences.installation, cancelled,
+            )?);
+            super::windows_pack::pack(app, &self.launcher, &runtime, &program, cancelled)?;
+        }
         Ok(program)
     }
 

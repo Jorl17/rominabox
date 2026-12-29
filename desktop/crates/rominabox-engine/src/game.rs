@@ -115,6 +115,9 @@ pub struct Game {
     /// the game: companions, patches and anything else.
     #[serde(default)]
     pub files: crate::content::GameFiles,
+    /// Packaging and first-launch choices apply independently to the Windows export.
+    #[serde(default, skip_serializing_if = "crate::packaging::WindowsContent::is_default")]
+    pub windows_content: crate::packaging::WindowsContent,
 }
 
 impl Game {

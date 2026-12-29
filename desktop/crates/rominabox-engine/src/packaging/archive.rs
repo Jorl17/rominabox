@@ -80,7 +80,10 @@ fn add<W: Write + io::Seek>(zip: &mut ZipWriter<W>, path: &Path, name: &str) -> 
     let mut file = File::open(path)?;
     let mut head = Vec::with_capacity(8);
     (&mut file).take(8).read_to_end(&mut head)?;
-    zip.start_file(name, options.unix_permissions(mode_of(&head)))?;
+    if super::windows_pack::compressed(path) {
+        options = options.compression_method(CompressionMethod::Stored);
+    }
+    zip.start_file(name, options.large_file(metadata.len() >= u32::MAX as u64).unix_permissions(mode_of(&head)))?;
     zip.write_all(&head)?;
     io::copy(&mut file, zip)?;
     Ok(())

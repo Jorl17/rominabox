@@ -19,7 +19,9 @@ mod macos;
 mod macos_minimum;
 pub(crate) mod recipe;
 mod slices;
+pub(crate) mod supporting;
 mod windows;
+pub use supporting::{ContentLayout, Installation, WindowsContent};
 mod windows_pack;
 #[cfg(test)]
 mod tests;
@@ -456,6 +458,10 @@ trait Packager {
     ) -> Result<(), ExportError>;
     /// The bytes of the app that are the runtime rather than the game.
     fn runtime_bytes(&self) -> Result<u64, ExportError>;
+    /// Immutable game files that must travel beside the launcher.
+    fn supporting_folder(&self) -> Option<&Path> {
+        None
+    }
     /// What the person gets, made from the laid-out `app` in `staging` and
     /// called `name`. This is the app itself, unless we make it into something
     /// else for the platform (a Windows game is one program).
@@ -684,7 +690,11 @@ where
     } else {
         packager.deliver(&app, staging.path(), &output_name, cancelled)?
     };
-    crate::publish::put_in_place(&output, &final_output, request.replace)?;
+    if let Some(folder) = packager.supporting_folder() {
+        supporting::publish(folder, &output, &final_output, request.replace, cancelled)?;
+    } else {
+        crate::publish::put_in_place(&output, &final_output, request.replace)?;
+    }
     staging.cleanup()?;
     emit(progress, ExportStage::Complete, 1.0, "Export complete");
     Ok(ExportResult {
