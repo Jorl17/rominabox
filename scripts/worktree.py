@@ -249,6 +249,7 @@ COPIED_ARTIFACTS = [
     Path("desktop/src-tauri/resources/preview"),
     Path("desktop/src-tauri/resources/menu-previews"),
     Path("desktop/src-tauri/resources/bin"),
+    Path("desktop/src-tauri/resources/authoring-tools"),
     # The cores that we run in the exporter, shipped and menu tests, and the
     # pinned archives with licences or sources for preparation. Neither is in
     # git, and we cannot run those tests without them. We write into both

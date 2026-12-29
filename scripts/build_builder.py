@@ -1,6 +1,6 @@
 """Build the builder: the ROM-in-a-Box authoring app, with its runtime kit,
-its menu preview renderer and its command line inside. We only build here,
-and never start the builder or an emulator.
+its menu preview renderer, its disc converter and its command line inside.
+We only build here and never start the builder or an emulator.
 
     uv run python scripts/build_builder.py
     uv run python scripts/build_builder.py --mac x86_64      # or arm64, or universal
@@ -41,6 +41,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_chdman  # noqa: E402
 import kit_assets  # noqa: E402
 import native_build  # noqa: E402
 from built import NAME as CLI_NAME, cli_build, target_dir  # noqa: E402
@@ -137,8 +138,8 @@ def merge_universal(arm: Path, intel: Path, out: Path) -> Path:
     builder `intel`. Each Mach-O in them is either one slice in each, which we
     join, or for the same processors in both, such as the universal player of
     the kit, which differs only in its signature and which we keep from `arm`.
-    We refuse any other difference, because the two must be the same build,
-    and sign the result again."""
+    We include credits for the chdman headers of both processors, refuse
+    any other difference and sign the result again."""
     if out.exists():
         raise SystemExit(f"refusing to replace {out}")
     shutil.copytree(arm, out, symlinks=True)
@@ -151,6 +152,10 @@ def merge_universal(arm: Path, intel: Path, out: Path) -> Path:
             continue
         ours, theirs = arm / relative, intel / relative
         if ours.read_bytes() == theirs.read_bytes():
+            continue
+        if relative == Path("Contents/Resources/authoring-tools") / build_chdman.NOTICE:
+            notice = build_chdman.merge_notices(ours.read_text(encoding="utf-8"), theirs.read_text(encoding="utf-8"))
+            (out / relative).write_text(notice, encoding="utf-8")
             continue
         if not (mach_o(ours) and mach_o(theirs)):
             raise SystemExit(f"{relative} differs between the two builders")
@@ -281,6 +286,10 @@ def main() -> int:
             raise SystemExit(f"prepare the menu preview renderer first: no {renderer}")
         # We stage the assets of the kit the same way for every platform.
         kit_assets.stage(KIT)
+        # Match the processor of the builder when converting a disc, even
+        # when the author exports a game for another platform.
+        builder_target = f"macos-{arguments[1]}" if processors else target
+        build_chdman.prepare(RESOURCES / "authoring-tools", builder_target)
 
     built = cargo_output()
     writable(RESOURCES)

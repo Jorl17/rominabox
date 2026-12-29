@@ -22,7 +22,7 @@ from core_source import host_target
 
 def check_package(folder: Path, target: str) -> Path:
     slices = nb.slices(target)
-    program = folder / ("chdman.exe" if nb.is_windows(target) else "chdman")
+    program = folder / build.program_name(target)
     if nb.is_macos(target):
         assert nb.architectures_in(program) == {nb.architecture_of(part) for part in slices}
     elif nb.is_windows(target):

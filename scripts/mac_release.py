@@ -4,8 +4,8 @@ arm64, Intel and universal builders.
     uv run python scripts/mac_release.py check <app> <processor>...
     uv run python scripts/mac_release.py pack <app> <name> <key> <version> <folder>
 
-`check` refuses a builder whose program, command line or menu preview
-renderer has code for other processors than <processor>... `pack` writes
+`check` refuses a builder whose program, command line, converter or menu
+preview renderer has code for other processors than <processor>... `pack` writes
 ROM-in-a-Box-<version>-<name>.zip into <folder>. When NOTARIZE is "yes", we
 first notarize the app with the App Store Connect key in NOTARY_KEY,
 NOTARY_KEY_ID and NOTARY_ISSUER, staple the ticket, and also write the update
@@ -23,13 +23,16 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_chdman  # noqa: E402
 from build_builder import processors_of  # noqa: E402
 import update_manifest  # noqa: E402
 
 
 def check(app: Path, processors: list[str]) -> None:
-    programs = [*sorted((app / "Contents/MacOS").iterdir()), app / "Contents/Resources/bin/rominabox-cli",
-                app / "Contents/Resources/preview/rml-preview"]
+    resources = app / "Contents/Resources"
+    target = "macos-universal" if len(processors) > 1 else f"macos-{processors[0]}"
+    programs = [*sorted((app / "Contents/MacOS").iterdir()), resources / "bin/rominabox-cli",
+                resources / "preview/rml-preview", build_chdman.bundled(resources, target)]
     for program in programs:
         if processors_of(program) != sorted(processors):
             raise SystemExit(f"{program} holds {processors_of(program)}, not {sorted(processors)}")
