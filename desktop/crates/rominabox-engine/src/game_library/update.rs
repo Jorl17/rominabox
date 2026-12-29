@@ -315,7 +315,18 @@ impl Library {
         let work = Work::beside(&app)?;
         let opened = Opened::open(self.layout, &app, &work)?;
         let resources = opened.resources();
-        let recipe = own_recipe(&resources, identity)?;
+        let mut recipe = own_recipe(&resources, identity)?;
+        if let Layout::Windows = self.layout {
+            if let Some(root) = crate::packaging::supporting::resolve(&resources, &app, &self.root, identity)? {
+                let content = resources.join("content");
+                for path in std::iter::once(&mut recipe.game.rom).chain(recipe.game.files.added.iter_mut()) {
+                    if let Ok(relative) = path.strip_prefix(&content) {
+                        *path = root.join(relative);
+                    }
+                }
+                recipe.game.windows_content.layout = crate::packaging::ContentLayout::Folder;
+            }
+        }
         let core = resources.join(game_manifest(&resources)?["core"].as_str().unwrap_or_default());
         // The licence text of the core the game has, which we keep with it.
         let cache = work.path.join("cache");

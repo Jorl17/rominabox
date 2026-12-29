@@ -278,3 +278,81 @@ pub(super) fn publish(
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rominabox_scratch::Scratch;
+    const GAME: &str = "0123456789abcdef01234567";
+
+    #[test]
+    fn prefer_the_exact_sibling_then_the_matching_installation() {
+        let root = Scratch::dir("rominabox-resolution");
+        let resources = root.join("Resources");
+        let make = |bytes: &[u8], name: &str| {
+            let content = resources.join("content");
+            fs::create_dir_all(content.join("tracks")).unwrap();
+            fs::write(content.join("disc.cue"), "FILE tracks/1.bin BINARY").unwrap();
+            fs::write(content.join("tracks/1.bin"), bytes).unwrap();
+            detach(
+                &content,
+                &root.join(name),
+                GAME,
+                Installation::Automatic,
+                &AtomicBool::new(false),
+            )
+            .unwrap()
+        };
+        let other = make(b"other", "Other.exe");
+        let sibling = make(b"track", "Original.exe");
+        let program = root.join("Renamed.exe");
+        let find = || resolve(&resources, &program, &root, GAME).map(Option::unwrap);
+        assert_eq!(find().unwrap(), sibling);
+        let id = fs::read_to_string(sibling.join(MARKER)).unwrap();
+        let installed = root
+            .join("ROM-in-a-Box/Content")
+            .join(GAME)
+            .join(id.split('\t').last().unwrap());
+        fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        fs::rename(&sibling, &installed).unwrap();
+        fs::rename(&other, &sibling).unwrap();
+        assert_eq!(find().unwrap(), installed);
+        fs::write(sibling.join(MARKER), id).unwrap();
+        assert_eq!(find().unwrap(), installed);
+        fs::write(sibling.join("tracks/1.bin"), "track").unwrap();
+        assert_eq!(find().unwrap(), sibling);
+        fs::remove_file(sibling.join("tracks/1.bin")).unwrap();
+        fs::remove_file(installed.join("disc.cue")).unwrap();
+        assert!(find().unwrap_err().contains("Original Data"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                installed.join("tracks/1.bin"),
+                sibling.join("tracks/1.bin"),
+            )
+            .unwrap();
+            assert!(find().is_err());
+        }
+    }
+
+    #[test]
+    fn budget_includes_the_runtime_and_stops_writes_before_the_limit() {
+        let root = Scratch::dir("rominabox-program-budget");
+        let app = root.join("source");
+        fs::create_dir_all(app.join("Resources/content")).unwrap();
+        let launcher = app.join("Launcher.exe");
+        fs::write(&launcher, b"launcher").unwrap();
+        fs::write(app.join("Resources/content/test.nes"), b"content").unwrap();
+        let cancelled = AtomicBool::new(false);
+        let budget = 2 << 20;
+        assert!(windows_pack::fits(&app, &launcher, budget, &cancelled).unwrap());
+        fs::write(app.join("Resources/core.dll"), vec![1; budget as usize]).unwrap();
+        assert!(!windows_pack::fits(&app, &launcher, budget, &cancelled).unwrap());
+        let target = root.join("out");
+        assert!(
+            !windows_pack::pack_with_limit(&app, &launcher, "game", &target, &cancelled, 100)
+                .unwrap()
+        );
+        assert!(fs::metadata(target).unwrap().len() <= 100);
+    }
+}
