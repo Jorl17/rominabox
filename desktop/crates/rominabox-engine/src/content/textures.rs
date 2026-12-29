@@ -52,8 +52,8 @@ struct Pcee2Pack {
 impl Pcee2Pack {
     fn for_game(game: &Path) -> Result<Self, String> {
         let missing = "We couldn't identify this PlayStation 2 disc. Choose a disc with a readable game ID to add HD textures.";
-        // Follow sheets through the content collector, which checks that each
-        // reference stays in the game's folder. Start with the first disc.
+        // Use the content collector to keep references within the game's
+        // folder. Start with the first disc.
         let disc = match extension_of(game).as_str() {
             "m3u" | "cue" => {
                 super::collect_for(game, Some("ps2"))?
@@ -104,9 +104,9 @@ impl Pcee2Pack {
         if self.names.is_empty() {
             return Err("No PlayStation 2 replacements found. Choose a pack with the original PNG or DDS texture names.".into());
         }
-        // PCSX2 can read a single ZIP beside the serial folder and any
-        // number of ZIPs inside replacements. Number the latter in path
-        // order so equally named archives in different folders stay distinct.
+        // For PCSX2 we can put a single ZIP beside the serial folder or
+        // multiple ZIPs inside replacements. Number these in path order
+        // so equally named archives in different folders stay distinct.
         let mut archives: Vec<_> = self
             .files
             .iter_mut()
@@ -175,8 +175,8 @@ impl Pcee2Pack {
                     self.check_path(relative)?;
                     let image = File::open(&path).map_err(|_| unreadable(&path))?;
                     self.add_image(name, image, info.len())?;
-                    // PCSX2 looks up images by filename alone. Keep the names
-                    // and omit wrapper folders that may be platform-specific.
+                    // In PCSX2 only the filename identifies the texture.
+                    // Omit wrapper folders specific to the source platform.
                     let destination = Path::new("textures")
                         .join(&self.serial)
                         .join("replacements")
@@ -194,6 +194,7 @@ impl Pcee2Pack {
         let mut zip = ZipArchive::new(BufReader::new(file))
             .map_err(|_| "We couldn't read this ZIP file. Choose a complete texture pack.")?;
         let before = self.names.len();
+        let directory = zip.central_directory_start();
         for index in 0..zip.len() {
             let entry = zip.by_index(index).map_err(|_| "We couldn't open a file inside this pack. Use a standard ZIP without a password, or choose the unpacked folder.")?;
             let unsafe_entry =
@@ -204,6 +205,11 @@ impl Pcee2Pack {
                 || super::validate_relative_content_path(&relative).is_err()
             {
                 return Err(unsafe_entry.into());
+            }
+            if entry.data_start() > directory
+                || entry.compressed_size() > directory - entry.data_start()
+            {
+                return Err("Part of this ZIP is missing. Choose a complete texture pack.".into());
             }
             if entry.is_dir() {
                 continue;
@@ -286,7 +292,7 @@ fn is_replacements(path: &Path) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case("replacements"))
 }
 
-// PCSX2 uses a texture hash, optional palette hash and region, and a final
+// A PCSX2 filename contains a texture hash, optional palette hash and region, and a final
 // flags field. Older dumps have a packed region instead of width and height.
 fn replacement(path: &Path) -> Option<&str> {
     let name = path.file_name()?.to_str()?;
@@ -334,9 +340,57 @@ fn image_header(mut reader: impl Read, extension: &str, size: u64) -> bool {
     if size <= 128 || reader.read_exact(&mut header).is_err() || &header[..4] != b"DDS " {
         return false;
     }
+    dds_fits(&header, reader, size)
+}
+
+// Check the base image against the supported PCSX2 pixel formats. We only
+// need the dimensions, layout and byte count, even for a large mip chain.
+fn dds_fits(header: &[u8; 128], mut reader: impl Read, size: u64) -> bool {
     let field = |i| u32::from_le_bytes(header[i..i + 4].try_into().unwrap());
-    field(4) >= 124
-        && (1..32768).contains(&field(12))
-        && (1..32768).contains(&field(16))
-        && field(8) & 0x800000 == 0
+    let width = u64::from(field(16));
+    let height = u64::from(field(12));
+    if field(4) < 124
+        || field(8) & 0x800000 != 0
+        || !(1..32768).contains(&width)
+        || !(1..32768).contains(&height)
+    {
+        return false;
+    }
+
+    let mut offset = 128;
+    let (block, bytes) = if field(80) & 4 == 0 {
+        match field(88) {
+            24 => (1, 3),
+            32 => (1, 4),
+            _ => return false,
+        }
+    } else {
+        let bytes = match &header[84..88] {
+            b"DXT1" => 8,
+            b"DXT2" | b"DXT3" | b"DXT4" | b"DXT5" => 16,
+            b"DX10" => {
+                let mut extra = [0; 20];
+                if reader.read_exact(&mut extra).is_err()
+                    || extra[4..8] != 3u32.to_le_bytes()
+                    || extra[12..16] != 1u32.to_le_bytes()
+                {
+                    return false;
+                }
+                offset += 20;
+                match u32::from_le_bytes(extra[..4].try_into().unwrap()) {
+                    71 => 8,            // BC1
+                    74 | 77 | 98 => 16, // BC2, BC3, BC7
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        };
+        (4, bytes)
+    };
+    let pitch = if field(8) & 0x80008 == 0x80008 {
+        u64::from(field(20))
+    } else {
+        width.div_ceil(block) * bytes
+    };
+    pitch >= bytes && offset + pitch * height.div_ceil(block) <= size
 }
