@@ -359,6 +359,9 @@ pub enum Origin {
     /// We compile it from `revision`, where its recipe covers the machine.
     #[serde(rename = "built")]
     Built,
+    /// Build a pinned source snapshot with the patches in this checkout.
+    #[serde(rename = "patched")]
+    Patched,
     /// We download libretro's nightly.
     #[serde(rename = "libretro-buildbot")]
     LibretroBuildbot,

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "pcee2",
+  "name": "PCEE2",
+  "artifacts": {
+    "macos-arm64": "pcee2_libretro.dylib",
+    "windows-x86_64": "pcee2_libretro.dll"
+  },
+  "libraryName": "PCEE2",
+  "license": {
+    "spdx": "GPL-3.0",
+    "file": "pcee2.txt"
+  },
+  "capabilities": [
+    "chd",
+    "cue",
+    "iso",
+    "m3u"
+  ],
+  "frames": "whole",
+  "provenance": {
+    "origin": "patched",
+    "repository": "WizzardSK/pcee2-libretro",
+    "revision": "2724c75bbb64f495753d163339048d716c07a8d2",
+    "branch": "libretro",
+    "licenseCandidates": [
+      "COPYING.GPLv3"
+    ],
+    "correspondsToArtifact": false
+  }
+}

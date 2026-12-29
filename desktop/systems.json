@@ -798,16 +798,28 @@
       "cores": [
         {
           "artifacts": {
-            "linux-x86_64": "pcsx2_libretro.so",
-            "macos-arm64": "pcsx2_libretro.dylib",
-            "macos-x86_64": "pcsx2_libretro.dylib",
-            "windows-x86_64": "pcsx2_libretro.dll"
+            "macos-arm64": "pcee2_libretro.dylib",
+            "windows-x86_64": "pcee2_libretro.dll"
           },
-          "component": "pcsx2",
+          "component": "pcee2",
           "license": "GPL-3.0",
-          "licenseFile": "pcsx2.txt",
-          "capabilities": [],
-          "libraryName": "LRPS2"
+          "licenseFile": "pcee2.txt",
+          "capabilities": [
+            "chd",
+            "cue",
+            "iso",
+            "m3u"
+          ],
+          "libraryName": "PCEE2",
+          "frames": "whole"
+        }
+      ],
+      "firmware": [
+        {
+          "id": "ps2-bios",
+          "acceptedNames": [],
+          "minimum": 1,
+          "help": "Choose a PlayStation 2 BIOS copied from your console."
         }
       ],
       "controllerProfile": "ps2",

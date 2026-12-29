@@ -250,14 +250,18 @@ fn core_pins(catalog: &Catalog) -> Result<String, String> {
             .iter()
             .map(|(target, filename)| (target.clone(), json!({ "filename": filename })))
             .collect();
-        cores.push(json!({
+        let mut entry = json!({
             "component": id,
             "repository": provenance.repository,
             "licenseFile": component.license.file,
             "licensePath": provenance.license_candidates.first(),
             "licenseRef": provenance.branch,
             "artifacts": Value::Object(artifacts),
-        }));
+        });
+        if provenance.origin == model::Origin::Patched {
+            entry["localBuild"] = json!(true);
+        }
+        cores.push(entry);
     }
     let value = json!({
         "schemaVersion": 2,

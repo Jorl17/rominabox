@@ -177,6 +177,8 @@ struct PinSet {
 
 #[derive(Debug, Deserialize)]
 struct PinnedCore {
+    #[serde(default, rename = "localBuild")]
+    local_build: bool,
     component: String,
     repository: String,
     #[serde(rename = "licenseFile")]
@@ -330,6 +332,10 @@ impl<'a> Located<'a> {
     }
 
     fn new(pins: &'a PinSet, core: &'a PinnedCore, target: Target) -> Option<Self> {
+        // Never replace a patched build with a similarly named nightly.
+        if core.local_build {
+            return None;
+        }
         let folder = pins.targets.get(target.key())?;
         let artifact = core.artifacts.get(target.key())?;
         Some(Self {

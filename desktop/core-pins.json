@@ -268,25 +268,20 @@
       }
     },
     {
-      "component": "pcsx2",
-      "repository": "libretro/ps2",
-      "licenseFile": "pcsx2.txt",
+      "component": "pcee2",
+      "repository": "WizzardSK/pcee2-libretro",
+      "licenseFile": "pcee2.txt",
       "licensePath": "COPYING.GPLv3",
-      "licenseRef": "master",
+      "licenseRef": "libretro",
       "artifacts": {
-        "linux-x86_64": {
-          "filename": "pcsx2_libretro.so"
-        },
         "macos-arm64": {
-          "filename": "pcsx2_libretro.dylib"
-        },
-        "macos-x86_64": {
-          "filename": "pcsx2_libretro.dylib"
+          "filename": "pcee2_libretro.dylib"
         },
         "windows-x86_64": {
-          "filename": "pcsx2_libretro.dll"
+          "filename": "pcee2_libretro.dll"
         }
-      }
+      },
+      "localBuild": true
     },
     {
       "component": "pcsx_rearmed",

@@ -207,6 +207,7 @@ fn one_core_failing_does_not_stop_the_next() {
         license_mirrors: vec!["https://licence/{repository}/{ref}/{path}".into()],
         cores: vec![
             PinnedCore {
+                local_build: false,
                 component: "a".into(),
                 repository: "libretro/a".into(),
                 license_file: "a.txt".into(),
@@ -220,6 +221,7 @@ fn one_core_failing_does_not_stop_the_next() {
                 )]),
             },
             PinnedCore {
+                local_build: false,
                 component: "b".into(),
                 repository: "libretro/b".into(),
                 license_file: "b.txt".into(),
@@ -275,6 +277,7 @@ fn a_licence_that_was_never_recorded_is_kept() {
         )]),
         license_mirrors: vec!["https://licence/{repository}/{ref}/{path}".into()],
         cores: vec![PinnedCore {
+            local_build: false,
             component: "flycast".into(),
             repository: "flyinghead/flycast".into(),
             license_file: "flycast.txt".into(),
@@ -351,6 +354,7 @@ fn flycast_pins() -> PinSet {
         )]),
         license_mirrors: vec!["https://licence/{repository}/{ref}/{path}".into()],
         cores: vec![PinnedCore {
+            local_build: false,
             component: "flycast".into(),
             repository: "flyinghead/flycast".into(),
             license_file: "flycast.txt".into(),

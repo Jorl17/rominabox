@@ -306,6 +306,16 @@ const SHIPPED_TARGETS: &[&str] = &[
     "windows-x86_64",
 ];
 
+// For patched builds, verify exactly the platforms covered by the source
+// recipe. Keep the four-platform requirement for every nightly.
+fn required_targets(component: &rominabox_catalog::model::CoreComponent) -> &'static [&'static str] {
+    if component.provenance.as_ref().is_some_and(|p| p.origin == rominabox_catalog::model::Origin::Patched) {
+        &["macos-arm64", "windows-x86_64"]
+    } else {
+        SHIPPED_TARGETS
+    }
+}
+
 /// We generate the builder's download list from the packages.
 ///
 /// With a second copy that could drift, we could fetch a core under a hash
@@ -328,6 +338,9 @@ fn the_core_pins_are_the_packages() {
             .find(|item| item["component"] == *id)
             .unwrap_or_else(|| panic!("{id} is missing from core-pins.json"));
         assert_eq!(entry["repository"], provenance.repository);
+        assert_eq!(entry["artifacts"].as_object().unwrap().len(), component.artifacts.len());
+        assert_eq!(entry["localBuild"].as_bool().unwrap_or(false),
+            provenance.origin == rominabox_catalog::model::Origin::Patched);
         assert_eq!(entry["licenseFile"], component.license.file);
         assert_eq!(entry["licensePath"], provenance.license_candidates[0]);
         assert!(entry.get("revision").is_none());
@@ -342,7 +355,7 @@ fn the_core_pins_are_the_packages() {
             license_ref.len() < 40,
             "{id} licence ref is a commit, not the current branch"
         );
-        for target in SHIPPED_TARGETS {
+        for target in required_targets(component) {
             let artifact = &entry["artifacts"][target];
             assert_eq!(artifact["filename"], component.artifacts[*target]);
             assert!(artifact.get("archiveSha256").is_none());
@@ -369,7 +382,7 @@ fn every_component_can_be_obtained_for_every_shipped_target() {
                 )),
             },
         }
-        for target in SHIPPED_TARGETS {
+        for target in required_targets(component) {
             if !component.artifacts.contains_key(*target) {
                 problems.push(format!("{id}: no {target} artifact"));
             }
