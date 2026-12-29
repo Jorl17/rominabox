@@ -381,6 +381,18 @@ fn entry_markup(manifest: &Manifest, button: &str, label: &str) -> Result<String
 fn entry_button(manifest: &Manifest, screen: &Screen) -> Result<String, String> {
     let label = screen.option_label.clone().unwrap_or_default();
     let button = entry_markup(manifest, &screen.button, &crate::lists::rml_text(&label))?;
+    if screen.role == Some(ScreenRole::Forget)
+        && screen.ships_for(crate::packaging::ExportTarget::Windows)
+    {
+        let id = contract!(MakePortable);
+        let portable = entry_markup(manifest, id, "MAKE PORTABLE")?;
+        let hidden = add_attributes(
+            &portable,
+            id,
+            &[("disabled", "disabled"), ("style", "display: none;")],
+        );
+        return Ok(format!("{hidden}{button}"));
+    }
     // We get the count from the core after the game has loaded, so the entry
     // must be in the document already. It starts hidden. A display:none
     // button can still get the focus unless it is disabled too.

@@ -201,6 +201,7 @@
       "libraries": [
         "-lshell32",
         "-lcomdlg32",
+        "-lcomctl32",
         "-lole32",
         "-luuid",
         "-luserenv",

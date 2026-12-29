@@ -287,6 +287,8 @@ extern "C" void rib_host_shader_brightness(const char *preset, const char *contr
 }
 extern "C" void rib_host_show_pointer(bool) {}
 extern "C" void rib_host_quit(void) { host.quit = true; }
+extern "C" bool rib_host_installed(void) { return host.installed; }
+extern "C" void rib_host_make_portable(void) { host.portable = true; }
 extern "C" void rib_host_forget(void) { host.forgotten = true; }
 extern "C" bool rib_host_setting(rib_setting_key key, float *value)
 {

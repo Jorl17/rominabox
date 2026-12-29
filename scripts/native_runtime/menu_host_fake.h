@@ -98,6 +98,8 @@ struct FakeHost
    std::vector<Sound> sounds;
    bool quit = false;
    bool forgotten = false;
+   bool portable = false;
+   bool installed = false;
    /* How many times we restarted the game, and closed the menu to resume it. */
    int restarts = 0;
    int resumes = 0;
