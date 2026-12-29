@@ -14,12 +14,13 @@ What the builder and the games made with it are, and what they are not.
 
 ## The game
 
-- An export is one self-contained app per platform. It contains the chosen menu design and its assets, the shared player files, the chosen core and the licence texts, and nothing of the builder, other designs, lookup catalogs or test tools.
+- On Mac we put everything in the app. On Windows we export a single program when the game fits, or a program with a matching Data folder. The player can install the folder locally or keep it beside the program. In each export we include the chosen menu design and its assets, the shared player files, the chosen core and the licence texts, and nothing of the builder, other designs, lookup catalogs or test tools.
 - A game starts straight into play, quickly. RetroArch's own startup screens and routine notifications are hidden. An optional, short ROM-in-a-Box splash may play, without adding any waiting.
 - **Esc** opens the menu during play: Continue, six save slots with pictures, Save, Load, Options, Restart and Quit. Before we restart the game, we ask the player. The author can make the menu open at startup instead, and can leave Restart out.
 - Options contains the player's settings in the same designed menu: volume, controls, hotkeys, shader filters, achievements, a disc list for multi-disc games, play in background, rumble, ABOUT and, last, UNINSTALL (Windows) or RESET (macOS).
 - With PLAY IN BACKGROUND off, a game pauses when its window goes to the background, and we draw over it what the theme shows: in ours, the game dimmed, and a card with our logo saying IN BACKGROUND (PAUSED). It goes when the window is in front again. The menu itself keeps working in the background.
 - Windowed and fullscreen play both work. With Alt+Enter, or Option+Return on a Mac, the player switches between them, during play and in the menu, and also with FULLSCREEN, a hotkey the player can bind on HOTKEYS. On a Mac we use the system's full screen, which the player also reaches with the window's green button. The menu works in fullscreen and with a controller. A window opens on an available display, with legible text and correct hit areas, whatever the size or pixel density of the display.
+- The author can choose game graphics, compatibility settings and replacement artwork under Advanced when available. We offer only choices that work on all selected targets.
 - The person who bundles a game chooses its BIOS, and the game offers its player no BIOS choice. Someone who wants a different BIOS turns on the advanced emulator access, which opens RetroArch's full menus.
 - Each game keeps its configuration, saves, states, memory cards, core options, overrides, remaps, screenshots, caches, logs and credentials in its own storage, named after the identity of the game. It never falls back to another RetroArch installation or to global settings. Renaming or moving the app keeps its saves.
 
@@ -62,7 +63,7 @@ What the builder and the games made with it are, and what they are not.
 
 ## Size and speed
 
-- A small cartridge game is below 26 MB on disk. We download the core of a game when an export needs it, and never bundle cores with the builder.
+- A small cartridge game is below 26 MB on disk. We fetch cores on demand or use a prepared local build, and never bundle cores with the builder.
 - Report the size of an app on disk, with the runtime apart from the game's content. Removing unused modules is not by itself a size improvement.
 - Measure the cold launch, the time to the first responsive frame, and pausing and resuming, separately.
 - Interface work does not wait for emulator startup or packaging: previews and fixtures reach the states of the menu directly. Headless tests do not establish the native appearance, focus or launch speed.

@@ -1,17 +1,18 @@
-"""Check that we never stop preparing cores and profiles over a licence text.
+"""Check core selection and licence warnings when preparing cores and profiles.
 
 Licences are for attribution. When a text is missing from a source archive,
 or an upstream text no longer matches the entry in licenses/, we name it in
 a warning and stage what it belongs to all the same. In each case we build
 the archive in a temporary folder, so nothing here uses the network.
 
-    python scripts/test_preparation.py
+    uv run python scripts/test_preparation.py
 """
 
 from __future__ import annotations
 
 import contextlib
 import io
+import json
 import sys
 import tarfile
 from pathlib import Path
@@ -65,6 +66,21 @@ def warned(action) -> tuple[object, str, BaseException | None]:
             return action(), errors.getvalue(), None
         except Exception as raised:  # noqa: BLE001 - the case reports it
             return None, errors.getvalue(), raised
+
+
+def staging_uses_only_the_cores_available_from_the_build_or_a_nightly() -> None:
+    pins = Path(__file__).resolve().parents[1] / "desktop/core-pins.json"
+    cores = json.loads(pins.read_text(encoding="utf-8"))["cores"]
+    for target in ("macos-arm64", "windows-x86_64"):
+        expected = {
+            core["component"] for core in cores
+            if target in core["artifacts"] and not core.get("localBuild")
+        }
+        built, downloads = prepare_runtime.partitioned_components(target)
+        staged = built.keys() | downloads.keys()
+        check("pcee2" not in staged, f"{target} skips the separately built PlayStation 2 core")
+        check(staged == expected, f"{target} matches the core pins (different cores: {sorted(staged ^ expected)})")
+        check("nestopia" in downloads, f"{target} still includes the NES nightly")
 
 
 def a_source_archive_without_its_licence_is_a_warning() -> None:
@@ -191,6 +207,7 @@ def an_sdl_profile_without_home_is_given_the_guide() -> None:
 
 
 def main() -> int:
+    staging_uses_only_the_cores_available_from_the_build_or_a_nightly()
     a_source_archive_without_its_licence_is_a_warning()
     a_changed_upstream_licence_is_a_warning()
     an_archive_without_a_licence_is_a_warning()
