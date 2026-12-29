@@ -121,6 +121,27 @@ fn patch_files(
     Ok(found)
 }
 
+/// For layout previews count candidate patches without hashing the entire
+/// disc or decompressing tracks to find which patches apply.
+pub(crate) fn collect_for_size(
+    entry: &Path, system: &str, choices: &GameFiles,
+) -> Result<(ContentSet, Vec<PathBuf>), String> {
+    let mut patches = Vec::new();
+    let content = super::collect_inputs(entry, Some(system), choices, Some(&mut patches))?;
+    Ok((content, patches))
+}
+
+/// For a quick estimate count explicit choices and likely matches by
+/// name. We check the contents of patches at export.
+pub(super) fn for_size(root: &Path, choices: &GameFiles, files: &[ContentFile]) -> Vec<PathBuf> {
+    offered(root, choices).into_iter()
+        .filter(|(path, how)| {
+            *how == Offered::Chosen || files.iter().any(|file| file.source.file_stem() == path.file_stem())
+        })
+        .map(|(path, _)| path)
+        .collect()
+}
+
 /// The patches we offer, in file-name order: the ones beside the game that the
 /// author did not leave out, then the ones the author added.
 fn offered(root: &Path, choices: &GameFiles) -> Vec<(PathBuf, Offered)> {

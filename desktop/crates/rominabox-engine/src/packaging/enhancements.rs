@@ -119,7 +119,7 @@ pub(super) fn stage(
     cancelled: &AtomicBool,
     progress: &mut impl FnMut(ExportProgress),
 ) -> Result<ContentSet, ExportError> {
-    if let Some((tool, plan, available)) = conversion(request, profile, &content, app)? {
+    if let Some((tool, plan, available)) = conversion(request, profile, &content, || app_files::tree_size(app))? {
         let converted = plan.convert(
             &tool,
             app.parent().unwrap(),
@@ -145,11 +145,11 @@ pub(super) fn stage(
     Ok(content)
 }
 
-fn conversion(
+pub(super) fn conversion(
     request: &ExportRequest,
     profile: &Profile,
     content: &ContentSet,
-    app: &Path,
+    staged: impl FnOnce() -> Result<u64, ExportError>,
 ) -> Result<Option<(PathBuf, Conversion, u64)>, ExportError> {
     if request.game.target != ExportTarget::Windows
         || request.game.windows_content.layout != ContentLayout::Automatic
@@ -163,7 +163,7 @@ fn conversion(
     let Some(plan) = Conversion::plan(content, &profile.conversion)? else {
         return Ok(None);
     };
-    let available = allowance(windows_pack::PROGRAM_LIMIT, app_files::tree_size(app)?);
+    let available = allowance(windows_pack::PROGRAM_LIMIT, staged()?);
     Ok(needs_conversion(&plan, available)?.then_some((tool, plan, available)))
 }
 
