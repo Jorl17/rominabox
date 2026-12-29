@@ -1,0 +1,166 @@
+use super::*;
+use rominabox_scratch::Scratch;
+
+#[path = "../../../tests/chd_writer/mod.rs"]
+mod chd_writer;
+
+const GAME: &str = "SCES-12345_464C450E.ini";
+
+fn entry(target: &mut [u8], name: &[u8], start: u32, length: u32, dir: bool) -> usize {
+    let count = (33 + name.len()).next_multiple_of(2);
+    target[0] = count as u8;
+    target[2..6].copy_from_slice(&start.to_le_bytes());
+    target[10..14].copy_from_slice(&length.to_le_bytes());
+    target[25] = if dir { 2 } else { 0 };
+    target[32] = name.len() as u8;
+    target[33..33 + name.len()].copy_from_slice(name);
+    count
+}
+
+// A decoy serial, a nested BOOT2 file and a short last sector. Its final
+// three bytes and the padding after the file must not affect the checksum.
+fn image() -> Vec<u8> {
+    let mut iso = vec![0; 28 * 2048];
+    iso[..11].copy_from_slice(b"SLUS_999.99");
+    iso[16 * 2048..16 * 2048 + 7].copy_from_slice(b"\x01CD001\x01");
+    entry(&mut iso[16 * 2048 + 156..], &[0], 20, 4096, true);
+    let cnf = b"BOOT2 = cdrom0:\\BIN\\sces_123.45;2\r\nVMODE=PAL\r\n";
+    entry(
+        &mut iso[20 * 2048..],
+        b"SYSTEM.CNF;1",
+        23,
+        cnf.len() as u32,
+        false,
+    );
+    entry(&mut iso[21 * 2048..], b"BIN", 22, 2048, true);
+    entry(&mut iso[22 * 2048..], b"SCES_123.45;1", 24, 2055, false);
+    iso[23 * 2048..23 * 2048 + cnf.len()].copy_from_slice(cnf);
+    iso[24 * 2048..24 * 2048 + 4].copy_from_slice(b"\x7fELF");
+    iso[25 * 2048] = 0x71;
+    iso[25 * 2048 + 4..26 * 2048].fill(0xff);
+    iso
+}
+
+fn root() -> Scratch {
+    let base = Scratch::dir("rominabox-pcsx2-files");
+    fs::create_dir(base.join("inis")).unwrap();
+    fs::create_dir(base.join("gamesettings")).unwrap();
+    fs::write(
+        base.join("inis/PCSX2.ini"),
+        b"[EmuCore]\nEnableCheats=false",
+    )
+    .unwrap();
+    fs::write(base.join("disc.iso"), image()).unwrap();
+    base
+}
+
+fn lookup(base: &Path) -> Files {
+    discover(&base.join("disc.iso"), Some(base), None, |_| None).unwrap()
+}
+
+#[test]
+fn prefer_the_boot_serial_and_elf_checksum_over_legacy_or_other_revisions() {
+    let base = root();
+    let folder = base.join("gamesettings");
+    fs::write(folder.join("SCES-12345_AAAAAAAA.ini"), "different build").unwrap();
+    fs::write(folder.join("SLUS-99999_464C450E.ini"), "different game").unwrap();
+    let missing = lookup(&base);
+    assert_eq!(missing.origin, GameOrigin::NotFound);
+    assert!(missing.global.is_some());
+    assert!(missing.game.is_none());
+    fs::write(folder.join("464C450E.ini"), "legacy").unwrap();
+    assert_eq!(lookup(&base).origin, GameOrigin::Legacy);
+    fs::write(folder.join(GAME), "current").unwrap();
+    let files = lookup(&base);
+    assert_eq!(files.origin, GameOrigin::Matched);
+    assert_eq!(files.game.as_deref(), Some("current"));
+    assert_eq!(
+        files.global.as_deref(),
+        Some("[EmuCore]\nEnableCheats=false")
+    );
+}
+
+#[test]
+fn selected_portable_root_and_custom_game_folder() {
+    let base = root();
+    let bin = base.join("program");
+    fs::create_dir(&bin).unwrap();
+    fs::write(bin.join("portable.txt"), " ..\r\n").unwrap();
+    fs::write(
+        base.join("inis/PCSX2.ini"),
+        "[Folders]\nGameSettings=My Games",
+    )
+    .unwrap();
+    fs::create_dir(base.join("My Games")).unwrap();
+    fs::write(base.join("My Games").join(GAME), "custom").unwrap();
+    let files = discover(&base.join("disc.iso"), Some(&bin), None, |text| {
+        assert_eq!(text, "[Folders]\nGameSettings=My Games");
+        Some("My Games".into())
+    })
+    .unwrap();
+    assert_eq!(files.game.as_deref(), Some("custom"));
+}
+
+#[test]
+fn a_selected_file_needs_neither_a_disc_nor_an_installation() {
+    let base = root();
+    let invalid = base.join("invalid");
+    fs::write(base.join("portable.txt"), [0xff]).unwrap();
+    let manual = base.join("Manual.ini");
+    fs::write(&manual, "manual").unwrap();
+    let files = discover(&invalid, Some(&base), Some(&manual), |_| panic!()).unwrap();
+    assert_eq!(files.origin, GameOrigin::Selected);
+    assert!(files.global.is_none());
+    assert_eq!(files.game.as_deref(), Some("manual"));
+    fs::File::create(&manual)
+        .unwrap()
+        .set_len(INI_LIMIT + 1)
+        .unwrap();
+    let error = discover(&invalid, Some(&base), Some(&manual), |_| panic!())
+        .err()
+        .unwrap();
+    assert_eq!(error, UNREADABLE);
+}
+
+#[test]
+fn unknown_disc_keeps_global_settings_without_guessing_by_name() {
+    let base = root();
+    fs::write(base.join("gamesettings").join(GAME), "game").unwrap();
+    fs::write(base.join("disc.iso"), b"BOOT2 = cdrom0:\\SCES_123.45;1").unwrap();
+    let files = lookup(&base);
+    assert_eq!(files.origin, GameOrigin::UnknownDisc);
+    assert!(files.global.is_some());
+    assert!(files.game.is_none());
+}
+
+#[test]
+fn identify_the_same_boot_file_in_cd_frames_and_chd() {
+    let base = root();
+    let iso = image();
+    let mut cd = vec![0; 28 * 2352];
+    for (sector, frame) in iso.chunks_exact(2048).zip(cd.chunks_exact_mut(2352)) {
+        frame[24..24 + 2048].copy_from_slice(sector);
+    }
+    fs::write(base.join("track.bin"), &cd).unwrap();
+    fs::write(
+        base.join("disc.cue"),
+        "FILE \"track.bin\" BINARY\n TRACK 01 MODE2/2352\n INDEX 01 00:00:00\n",
+    )
+    .unwrap();
+    fs::write(base.join("disc.m3u"), "disc.cue\n").unwrap();
+    chd_writer::write_cd(
+        &base.join("disc.chd"),
+        &[chd_writer::CdTrack {
+            kind: "MODE2_RAW",
+            bytes: &cd,
+            pregap: 0,
+        }],
+    );
+    for name in ["disc.iso", "disc.cue", "disc.m3u", "disc.chd"] {
+        assert_eq!(
+            disc::identify(&base.join(name)),
+            Some(("SCES-12345".into(), 0x464c450e)),
+            "{name}"
+        );
+    }
+}
