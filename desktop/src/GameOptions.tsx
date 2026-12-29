@@ -21,7 +21,9 @@ export function projectOptions<T extends typeof gameDefaults>({
 }: T) {
   return {
     ...other,
-    ...(enhancements.texturePack || Object.keys(enhancements.choices).length
+    ...(enhancements.imported ||
+    enhancements.texturePack ||
+    Object.keys(enhancements.choices).length
       ? { enhancements }
       : {}),
     ...(windowsContent.layout !== gameDefaults.windowsContent.layout ||
@@ -53,6 +55,31 @@ export function useGameOptions(
     query: typeof request;
     options: bridge.Available;
   } | null>(null);
+  const [reviewed, setReviewed] = useState<{
+    query: typeof request;
+    selection: bridge.Enhancements;
+    review: bridge.Review;
+  } | null>(null);
+  useEffect(() => {
+    if (!request || !value.imported) return;
+    let current = true;
+    const { system, target } = request;
+    bridge
+      .importSettings({ system, target, selection: value })
+      .then((review) => {
+        if (current) setReviewed({ query: request, selection: value, review });
+      })
+      .catch((error) => {
+        if (current) fail(error);
+      });
+    return () => {
+      current = false;
+    };
+  }, [request, value]);
+  const review =
+    reviewed?.query === request && reviewed.selection === value
+      ? reviewed.review
+      : null;
   const [checking, setChecking] = useState(false);
   const serial = useRef(0);
   useEffect(() => {
@@ -96,7 +123,7 @@ export function useGameOptions(
     const choices = { ...value.choices };
     for (const option of available?.controls ?? [])
       if (option.group === "textures") delete choices[option.key];
-    change({ choices });
+    change({ ...value, choices, texturePack: undefined });
   }
   function clearUnsupported() {
     if (!available) return;
@@ -106,11 +133,15 @@ export function useGameOptions(
       ),
     );
     change({
+      ...value,
       choices,
       texturePack: available.textures ? value.texturePack : undefined,
     });
   }
   return {
+    request,
+    rom,
+    review,
     available,
     conflict,
     clearUnsupported,
@@ -125,7 +156,7 @@ export function useGameOptions(
 
 export type Options = ReturnType<typeof useGameOptions>;
 
-function GameChoice({
+export function GameChoice({
   control,
   options,
 }: {
@@ -133,6 +164,9 @@ function GameChoice({
   options: Options;
 }) {
   const { value, change } = options;
+  const imported = options.review?.applied.find(
+    (item) => item.control === control.key,
+  );
   const id = "game-option-" + control.key;
   return (
     <div className="labeled-choice">
@@ -142,8 +176,10 @@ function GameChoice({
       </div>
       <select
         id={id}
-        disabled={options.checking}
-        value={value.choices[control.key] ?? control.default}
+        disabled={options.checking || !!imported}
+        value={
+          imported?.choice ?? value.choices[control.key] ?? control.default
+        }
         onChange={(event) => {
           const choices = { ...value.choices };
           if (event.target.value === control.default)
