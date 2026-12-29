@@ -1,3 +1,4 @@
+import { SettingsImport } from "./SettingsImport";
 import { GameOptions, type Options } from "./GameOptions";
 import type { Draft } from "./App";
 import { ChevronRight } from "lucide-react";
@@ -72,6 +73,7 @@ export function AdvancedOptions({
         </div>
       )}
       <GameOptions options={options} />
+      <SettingsImport options={options} />
     </details>
   );
 }
