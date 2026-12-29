@@ -95,12 +95,12 @@ uv run python scripts/build_kit.py /absolute/new/build
 uv run python scripts/build_builder.py
 ```
 
-A kit can be built only on its own platform: `build_player.py` and
-`build_kit.py` on this machine make only this platform's kit. To make games for
-this platform, a builder on the other platform needs a copy of it, made from
-the same fork commit as its own player. We publish kits in this repository's
-releases, with `scripts/publish_kit.py`, and the kit of the other platform is
-downloaded from there the first time an export needs it.
+Build natively on each platform or [build Windows x64 on a Mac](../README.md#build-windows-x64-on-a-mac).
+Use the same RetroArch commit for both kits. We publish kits with
+`scripts/publish_kit.py` and download the other platform's kit from the
+releases when needed. We build [chdman](build-chdman.md) for the builder
+only. Prepare [PCEE2](build-pcee2.md) separately for each PlayStation 2
+export target.
 
 The kit records the fork commit and the hash of the player. The macOS kit is
 made from a `macos-universal` build: its player contains an arm64 and an
@@ -141,6 +141,47 @@ We build the player, with its RmlUi and FreeType, for macOS 11.0, the
 In the `Info.plist` of an exported app we require the newest system that any
 of its programs requires, read from their load commands (a downloaded core
 has its own).
+
+## Game files on Windows and macOS
+
+On macOS we keep the game and its texture pack in the app, under
+`Contents/Resources/content`. We stream each file when signing the bundle.
+A ZIP for both platforms contains the Mac app and the Windows program
+with its Data folder if needed.
+
+On Windows we normally pack the game into the launcher. In
+`packaging::expected_folder` we estimate the layout without preparing an
+export. We allow for any missing runtime files, then use the same size
+margins and compression sampling as at export. In `packaging::windows_pack`
+we check the staged files, including the player, core, firmware, textures
+and index overhead. We cap writes at 4 GiB minus 16 MiB. If we expect the
+program to exceed the budget or reach the limit while packing, we move
+the staged content into `<title> Data` and repack the rest.
+
+For automatic layout we also estimate whether lossless CHD compression
+would fit a single disc into the program. We use chdman only for eligible
+discs and targets, and verify the converted sectors against the source.
+We support a simple single-track MODE1/2352 or MODE2/2352 CUE starting at
+sector zero, and for PCEE2, DVD ISOs over 1 GiB with complete 2,048-byte
+sectors and an ISO 9660 volume descriptor. We leave playlists, patches
+and discs with companion files in their original layout.
+
+For a separate folder we pack `Content.index` in the program and write
+a matching `.rominabox` marker in the folder. At launch we check the game
+identity, content revision, paths, sizes and file ends. We prefer the
+matching folder beside the program, then the installed copy under
+`%LOCALAPPDATA%\ROM-in-a-Box\Content\<identity>\<revision>`. If neither
+matches, we tell the player which folder to restore. In either location
+we grant the game's AppContainer read access. Saves and settings stay
+in the game's writable storage.
+
+We remember a declined installation for that revision. To move files
+between volumes, we copy them to a temporary folder, verify the full
+hashes and publish the copy before removing originals. After the player
+chooses **Make portable** and the game closes, we put the files beside
+the executable and record that choice. With **Uninstall** in the game,
+we remove matching installed files and player data. We leave the program
+and any portable folder beside it in place.
 
 ## Automated checks
 

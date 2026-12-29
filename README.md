@@ -19,6 +19,20 @@ ROM-in-a-Box is an app that bundles a ROM with a custom version of RetroArch int
 
 For the full list of features, see [rominabox.app](https://www.rominabox.app).
 
+## Preparing a game
+
+On the **Menu** step, open **Advanced** to change how a game looks or plays. The choices depend on the console and the computers you want to play on. You can leave them alone.
+
+For PlayStation 2 you need a [prepared PCEE2 core](docs/build-pcee2.md#use-the-local-build) for Windows x64 or Apple silicon. Choose the BIOS you copied from your console. To sharpen 3D graphics, try a higher **Internal Resolution** under **Game graphics**. To replace artwork, drop a matching PCSX2 texture pack under **HD textures**. Keep the original PNG or DDS names. You can use a folder or a ZIP without a password.
+
+### Moving a game
+
+On Mac, move the whole `.app`. On Windows, double-click the `.exe`. Most Windows games fit in that one file. For a larger game you may also get a folder, for example `Adventure Data` beside `Adventure.exe`. Keep both together and leave the folder name unchanged.
+
+By default, the first time you play on Windows you can move those game files to a fixed place on your PC. Then you can move just the `.exe` on that PC. If you decline, we remember your answer. To take an installed game to another computer, choose **Options → Make portable** in the game. After it closes, take the file and folder together. Saves stay on the original computer.
+
+On the **Export** step, open **Advanced** to use a Data folder even for small games. For games with a folder, choose **Ask once**, **Install automatically** or **Keep beside the app**.
+
 ## Downloading
 
 The [latest release](https://github.com/Jorl17/rominabox/releases/latest) has the builder for Macs with Apple silicon, for Intel Macs and for both, and an installer for Windows. Apple has notarized the Mac builders.
@@ -56,7 +70,9 @@ uv run python scripts/build_kit.py "$PWD/work/player"
 uv run python scripts/build_builder.py
 ```
 
-The result is a signed `.app` on macOS and an installer on Windows.
+The result is a signed `.app` on macOS and an installer on Windows. The builder includes [chdman](docs/build-chdman.md) for lossless disc compression. We compile it automatically for the computer running the builder, even when exporting for another platform. Neither the builder nor the games need Python to run.
+
+We download cores as needed for export. For PlayStation 2, [build PCEE2 and install the core and its licence](docs/build-pcee2.md) in the cache for each export target. We use a patched build for this console.
 
 ### Build Windows x64 on a Mac
 
@@ -113,11 +129,21 @@ You can look at a design without starting a game:
 
 `rominabox-cli` does everything the builder does, through the same Rust code: identification, previews, projects and export. Commands read JSON on stdin and write JSON Lines on stdout. Run it with `--help`, or `schemas` for the full interface. In a built builder it is at `ROM-in-a-Box.app/Contents/Resources/bin/rominabox-cli` on macOS, and on the PATH after installing on Windows.
 
+To see which options are available and preview the Windows layout, pass JSON on standard input. For example, from a shell on a Mac with a disc image in the current folder, run the following commands.
+
+```sh
+cli="/Applications/ROM-in-a-Box.app/Contents/Resources/bin/rominabox-cli"
+echo '{"system":"ps2","target":"windows"}' | "$cli" enhancements
+echo '{"rom":"Adventure.iso","title":"Adventure","system":"ps2","target":"windows","outputDir":"."}' | "$cli" expected-folder
+```
+
+See [game settings and saved projects](docs/project-archives.md) for examples of importing settings and exporting with a texture pack.
+
 There is also a [skill for AI agents](plugin/skills/rominabox/SKILL.md) that describes how to use `rominabox-cli`. It is an idea from the early days of the project, and we have not kept it up to date.
 
 ## Things to know
 
-- A runtime kit (the player and its files for one platform) can be built only on its own platform. For games for the other platform, that platform's kit is downloaded from this repository's releases when an export needs it.
+- We build the Mac runtime kit on macOS and the Windows kit on Windows or [on a Mac](#build-windows-x64-on-a-mac). For exports to the other platform, we download a matching kit from this repository's releases when needed.
 - Changes to RetroArch go into the fork first. Commit there, then commit the new submodule pointer here.
 - Run every script with `uv run python`, so every machine uses the same Python and packages.
 - Run `git config core.hooksPath .githooks` to use our hooks. With them, the whole test suite runs before every push.

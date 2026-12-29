@@ -61,7 +61,7 @@ The builder's preview (`rml-preview`) draws a composed menu with the player's ow
 
 ## Export contents
 
-At export we copy the player and its launcher from the runtime kit of the target platform, compose the menu from the selected design, palette, sound pack and filters, and add the core we downloaded for the console. Nothing of the builder goes into a game, and nothing of a design the author did not pick. In the `shipped` scope we check the contents of a game and how its launcher reads them, and in the `size` scope we keep a small cartridge game below 26 MB.
+At export we copy the player and its launcher from the runtime kit of the target platform, compose the menu from the selected design, palette, sound pack and filters, and add the core for the console from its cache. See [the launcher and file layout](native-runtime.md#game-files-on-windows-and-macos) and [the local PlayStation 2 build](build-pcee2.md). Nothing of the builder goes into a game, and nothing of a design the author did not pick. In the `shipped` scope we check the contents of a game and how its launcher reads them, and in the `size` scope we keep a small cartridge game below 26 MB.
 
 With `showMenu` the author sets whether a game has its menu at all. A game with a menu can open it during play.
 
