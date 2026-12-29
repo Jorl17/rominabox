@@ -54,7 +54,9 @@ def partitioned_components(target: str) -> tuple[dict, dict]:
     built, prebuilt = {}, {}
     for cid, entry in catalog_components().items():
         provenance = entry.get("provenance")
-        if not provenance:
+        # We build patched cores separately and install them with their
+        # matching notices. A nightly lacks those patches.
+        if not provenance or provenance["origin"] == "patched":
             continue
         if not entry["artifacts"].get(target):
             continue
@@ -289,10 +291,9 @@ def build_core(root: Path, name: str, spec: dict, downloads: Path) -> dict[str, 
 def seed_core_cache(target: str) -> Path:
     """Fill the developer core cache for `target` as an export fills its own.
 
-    Compile the cores whose recipe compiles on this machine. Download each
-    other core as the builder does (`rominabox-cli cores`), taking the newest
-    nightly in the download list whatever its bytes, with its licence text
-    when we can fetch it. Also write `fetched.json`, so that during an export
+    Compile the cores we can build here and fetch the newest nightlies
+    and available licences with `rominabox-cli cores`. Leave patched builds
+    in the cache alone. Also write `fetched.json`, so that during an export
     we can tell when a nightly changed.
     """
     root = seeded_cache(target)
