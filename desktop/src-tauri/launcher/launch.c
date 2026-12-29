@@ -838,6 +838,8 @@ void rominabox_prepare_launch(const LaunchPlaces *places, Launch *launch) {
             if (snprintf(listed, sizeof listed, "%s.list", files[which].name) >= (int)sizeof listed)
                 die("a path does not fit");
             join_path(applied, sizeof applied, applied_root, listed);
+            if (fs_is_directory(from))
+                mkdir_p(to);
             if (rominabox_replace_shipped_files(from, to, applied, failed, sizeof failed) != 0)
                 die_errno(failed);
         }

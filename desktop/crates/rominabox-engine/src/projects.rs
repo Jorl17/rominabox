@@ -23,8 +23,9 @@ const CONTENT_PREFIX: &str = "content/";
 const FIRMWARE_PREFIX: &str = "firmware/";
 const ICON_PREFIX: &str = "assets/icon.";
 const BACKGROUND_PREFIX: &str = "assets/background.";
-const MAX_ARCHIVE_ENTRIES: usize = 1024;
-const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+const TEXTURES: &str = "content/texture-pack";
+const MAX_ARCHIVE_ENTRIES: usize = 65_536;
+const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_ASSET_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const MAX_TOTAL_UNCOMPRESSED_BYTES: u64 =
@@ -85,11 +86,23 @@ struct ProjectAssets {
 
 pub fn save_project(request: &ProjectSaveRequest) -> Result<ProjectArchiveResult, String> {
     validate_settings(&request.settings)?;
-    let content = content::collect_with(
+    let mut content = content::collect_with(
         &request.settings.rom,
         Some(&request.settings.system),
         &request.settings.files,
     )?;
+    let game = &request.settings;
+    let mut enhancements = game.enhancements.clone();
+    if let Some(pack) = enhancements.texture_pack.as_ref() {
+        let adapter = crate::enhancements::for_game(&game.system, game.target.target())?
+            .textures.ok_or("This game doesn't support HD textures.")?;
+        for mut file in adapter.inspect(&game.rom, pack)?.files {
+            file.relative = Path::new("texture-pack").join(file.relative);
+            file.role = content::FileRole::Named;
+            content.files.push(file);
+        }
+        enhancements.texture_pack = Some(PathBuf::from(TEXTURES));
+    }
     refuse_existing(&request.archive_path, "project archive")?;
     let parent = request
         .archive_path
@@ -144,6 +157,7 @@ pub fn save_project(request: &ProjectSaveRequest) -> Result<ProjectArchiveResult
             background: background_asset.clone().map(PathBuf::from),
             firmware: firmware_assets.iter().map(PathBuf::from).collect(),
             shaders: stored_shaders,
+            enhancements,
             // We store the content as we export it: without what the author
             // left out, and with each added file as one of its files, under
             // its name in the archive. We store the original game, and its
@@ -170,6 +184,11 @@ pub fn save_project(request: &ProjectSaveRequest) -> Result<ProjectArchiveResult
     let manifest_bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|error| format!("serialize project manifest: {error}"))?;
     validate_save_sizes(&request.settings, &content, manifest_bytes.len() as u64)?;
+    let entries = manifest.assets.content.len() + manifest.assets.shaders.len()
+        + firmware_assets.len() + usize::from(icon_asset.is_some()) + usize::from(background_asset.is_some()) + 1;
+    if entries > MAX_ARCHIVE_ENTRIES {
+        return Err("This project has too many loose files. Choose a smaller pack or a supported ZIP.".into());
+    }
     let temporary = unique_sibling(&request.archive_path, "save");
     let file = OpenOptions::new()
         .write(true)
@@ -255,7 +274,10 @@ pub fn open_project(request: &ProjectOpenRequest) -> Result<OpenProject, String>
     for name in manifest.assets.content.iter().chain(&manifest.assets.shaders) {
         extract_asset(&mut archive, name, root, MAX_ASSET_BYTES)?;
     }
-    let stored = manifest.game;
+    let mut stored = manifest.game;
+    if let Some(path) = &mut stored.enhancements.texture_pack {
+        *path = root.join(TEXTURES);
+    }
     let firmware = stored
         .firmware
         .iter()
@@ -362,15 +384,17 @@ fn validate_manifest(manifest: &ProjectManifest, names: &[String]) -> Result<(),
     expected.extend(firmware.iter().cloned());
     expected.extend(manifest.assets.shaders.iter().cloned());
     expected.extend(icon.into_iter().chain(background).map(str::to_string));
-    if names.len() != expected.len()
-        || expected
-            .iter()
-            .any(|name| !names.iter().any(|actual| actual == name))
-    {
+    let actual: std::collections::HashSet<_> = names.iter().collect();
+    if names.len() != expected.len() || expected.iter().any(|name| !actual.contains(name)) {
         return Err("project archive entries do not match its manifest".to_string());
     }
     for name in &manifest.assets.content {
         validate_prefixed_path(name, CONTENT_PREFIX)?;
+    }
+    if let Some(path) = &game.enhancements.texture_pack {
+        if path != Path::new(TEXTURES) || !manifest.assets.content.iter().any(|p| p.starts_with("content/texture-pack/")) {
+            return Err("The texture pack is missing from this project.".into());
+        }
     }
     if !manifest.assets.content.contains(&rom) {
         return Err("project content does not include its entrypoint".to_string());
@@ -483,6 +507,9 @@ fn validate_choices(settings: &Game) -> Result<(), String> {
     }
     if settings.theme.trim().is_empty() || settings.palette.trim().is_empty() {
         return Err("project theme and palette are required".to_string());
+    }
+    if !settings.enhancements.is_default() {
+        crate::enhancements::for_game(&settings.system, settings.target.target())?.apply(&settings.enhancements)?;
     }
     crate::themes::declared(&settings.theme)?;
     crate::themes::palette(&settings.palette)?;

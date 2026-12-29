@@ -13,6 +13,7 @@ mod app_files;
 pub mod archive;
 mod both;
 mod export_core;
+mod enhancements;
 mod launch_plan;
 mod legal;
 mod macos;
@@ -54,8 +55,8 @@ use crate::controls;
 pub use crate::export_error::{ErrorStage, ExportError};
 
 use app_files::{
-    compressed_refusal, copy_content_file, firmware_destination_name, stage_bundled_autoconfig, stage_played_patches,
-    stage_controller_remap, stage_firmware, stage_legal_materials, stage_pixel_options, tree_size,
+    compressed_refusal, firmware_destination_name, stage_bundled_autoconfig, stage_played_patches,
+    stage_controller_remap, stage_firmware, stage_legal_materials, tree_size,
 };
 pub use app_files::{menu_request, stage_menu};
 pub(crate) use export_core::resolve_cached;
@@ -377,6 +378,16 @@ where
     // Before anything else, because the author decides about an app in the way.
     crate::publish::refuse_unless_replacing(request)?;
     let targets = request.game.target.targets(request.game.intel_macs);
+    if let Some(core) = crate::systems::find(&request.game.system).and_then(|s| s.preferred_core()) {
+        for &target in &targets {
+            if core.artifact_for(target).is_none() {
+                return Err(ExportError::new(ErrorStage::Validate,
+                    format!("This game isn't available for {}.",target)));
+            }
+            crate::enhancements::profile(core,target).apply(&request.game.enhancements)
+                .map_err(|message| ExportError::new(ErrorStage::Validate,message))?;
+        }
+    }
     let resolved = export_core(request, &targets)?;
     prepare_core(request, resolved.as_ref(), &mut progress, transport)?;
     emit(
@@ -532,11 +543,9 @@ where
         return Err(compressed_refusal(compressed, &request.game.rom));
     }
     let content_directory = resources.join("content");
-    for file in &collected_content.files {
-        copy_content_file(file, &content_directory)?;
-    }
+    let profile = crate::enhancements::profile(selected_core,targets[0]);
+    let texture_path = enhancements::textures(request, &profile, &collected_content, &content_directory, cancelled)?;
     stage_played_patches(&collected_content.played_patches, &request.game.rom, &resources.join(shipped!(Patches).0))?;
-    let rom_relative = Path::new("content").join(&collected_content.entrypoint);
     // We ship the design's fonts in the menu stage, with the menu or the splash.
     let fonts = if request.game.show_menu || request.game.splash {
         crate::menu::Manifest::load(&crate::themes::staged_design(&request.runtime_kit, &request.game.theme))
@@ -570,7 +579,7 @@ where
         selected_core,
         &resources.join(shipped!(Remaps).0),
     )?;
-    stage_pixel_options(selected_core, &resources.join(shipped!(CoreOptions).0))?;
+    enhancements::configure(request, selected_core, &profile, &resources)?;
     if request.game.show_menu {
         crate::themes::prepare_sound_assets(
             &request.runtime_kit.join("sound-packs"),
@@ -627,6 +636,9 @@ where
         )?,
     };
     packager.install_launcher(&request.runtime_kit)?;
+    let collected_content = enhancements::stage(request, &profile, collected_content,
+        &app, &content_directory, cancelled, progress)?;
+    let rom_relative = Path::new("content").join(&collected_content.entrypoint);
     write_launch_plan(
         &resources.join(app_file!(Plan)),
         &identity,
@@ -664,7 +676,7 @@ where
         serde_json::to_vec_pretty(&manifest).unwrap(),
     )
     .map_err(|error| ExportError::io(ErrorStage::Configure, &resources.join("game.json"), error))?;
-    recipe::write(request, &identity, &resources, &rom_relative, &collected_content, system)?;
+    recipe::write(request, &identity, &resources, &rom_relative, &collected_content, system, texture_path.as_deref())?;
     packager.describe(request, &identity, staging.path())?;
     check_cancelled(cancelled)?;
 

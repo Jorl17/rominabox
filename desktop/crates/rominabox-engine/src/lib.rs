@@ -8,6 +8,7 @@ pub mod controls;
 pub mod disc_menu;
 pub mod discs;
 pub mod dumps;
+pub mod enhancements;
 pub mod export_cores;
 pub mod export_error;
 mod files;

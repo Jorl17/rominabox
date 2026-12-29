@@ -319,7 +319,8 @@ impl Library {
         if let Layout::Windows = self.layout {
             if let Some(root) = crate::packaging::supporting::resolve(&resources, &app, &self.root, identity)? {
                 let content = resources.join("content");
-                for path in std::iter::once(&mut recipe.game.rom).chain(recipe.game.files.added.iter_mut()) {
+                for path in std::iter::once(&mut recipe.game.rom).chain(recipe.game.files.added.iter_mut())
+                    .chain(recipe.game.enhancements.texture_pack.iter_mut()) {
                     if let Ok(relative) = path.strip_prefix(&content) {
                         *path = root.join(relative);
                     }

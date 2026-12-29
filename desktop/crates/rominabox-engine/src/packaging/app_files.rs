@@ -256,9 +256,7 @@ pub(super) fn firmware_destination_name(source: &Path, system: &crate::systems::
     system
         .firmware
         .iter()
-        .flat_map(|requirement| &requirement.accepted_names)
-        .find(|accepted| accepted.eq_ignore_ascii_case(source_name))
-        .cloned()
+        .find_map(|requirement| requirement.destination(source, source_name))
         .or_else(|| Some(source_name.to_string()))
 }
 

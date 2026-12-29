@@ -115,6 +115,9 @@ pub struct Game {
     /// the game: companions, patches and anything else.
     #[serde(default)]
     pub files: crate::content::GameFiles,
+    /// Optional per-game choices supported by the selected core.
+    #[serde(default, skip_serializing_if = "crate::enhancements::Selection::is_default")]
+    pub enhancements: crate::enhancements::Selection,
     /// Packaging and first-launch choices apply independently to the Windows export.
     #[serde(default, skip_serializing_if = "crate::packaging::WindowsContent::is_default")]
     pub windows_content: crate::packaging::WindowsContent,

@@ -214,7 +214,7 @@ where
     }
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Core {
     /// Target triple -> artifact filename. A core is not one file. The same
@@ -396,11 +396,7 @@ pub fn assess_firmware(system: &System, files: &[PathBuf]) -> FirmwareAssessment
         }
         let mut matched = false;
         for (index, group) in system.firmware.iter().enumerate() {
-            if group
-                .accepted_names
-                .iter()
-                .any(|accepted| accepted.eq_ignore_ascii_case(name))
-            {
+            if group.accepts(path, name) {
                 counts[index] += 1;
                 matched = true;
             }
@@ -477,10 +473,26 @@ fn required_explanation(system: &System, group: &FirmwareRequirement, have: usiz
     )
 }
 
+impl FirmwareRequirement {
+    fn accepts(&self, path: &std::path::Path, name: &str) -> bool {
+        match self.id.as_str() {
+            "ps2-bios" => crate::enhancements::ps2_bios(path),
+            _ => self.accepted_names.iter().any(|accepted| accepted.eq_ignore_ascii_case(name)),
+        }
+    }
+
+    pub(crate) fn destination(&self, path: &std::path::Path, name: &str) -> Option<String> {
+        if self.id == "ps2-bios" {
+            return self.accepts(path, name).then(|| format!("pcsx2/bios/{name}"));
+        }
+        self.accepted_names.iter().find(|accepted| accepted.eq_ignore_ascii_case(name)).cloned()
+    }
+}
+
 fn needed_phrase(group: &FirmwareRequirement) -> String {
     let names = &group.accepted_names;
     if names.is_empty() {
-        return format!("{} BIOS file", group.minimum.max(1));
+        return "a BIOS file".to_string();
     }
     if group.minimum == 1 && names.len() == 1 {
         return format!("the BIOS file {}", names[0]);
@@ -504,6 +516,9 @@ fn unmatched_reason(system: &System, name: &str) -> String {
                 accepted.push(candidate.clone());
             }
         }
+    }
+    if accepted.is_empty() && !system.firmware.is_empty() {
+        return format!("{name} does not look like a complete {} BIOS. Choose another file.", system.name);
     }
     if accepted.is_empty() {
         return format!(

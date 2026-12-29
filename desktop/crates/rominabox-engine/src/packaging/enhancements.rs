@@ -1,0 +1,159 @@
+//! Apply a validated selection before writing the launch plan or measuring
+//! a package. Keep supplemental files separate from patches and playlists.
+use super::{
+    app_files, check_cancelled, emit, windows_pack, ContentLayout, ErrorStage, ExportError,
+    ExportProgress, ExportRequest, ExportStage, ExportTarget,
+};
+use crate::content::{conversion::Conversion, ContentSet};
+use crate::enhancements::Profile;
+use crate::launch_contract::shipped;
+use crate::systems::Core;
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+fn invalid(message: impl Into<String>) -> ExportError {
+    ExportError::new(ErrorStage::Validate, message.into())
+}
+
+pub(super) fn configure(
+    request: &ExportRequest,
+    core: &Core,
+    profile: &Profile,
+    resources: &Path,
+) -> Result<(), ExportError> {
+    let applied = profile.apply(&request.game.enhancements).map_err(invalid)?;
+    let mut configured = core.clone();
+    for option in applied.options {
+        configured.pixels.retain(|p| p.key != option.key);
+        configured.pixels.push(option);
+    }
+    app_files::stage_pixel_options(&configured, &resources.join(shipped!(CoreOptions).0))?;
+    if !applied.ini.is_empty() {
+        let dir = resources.join(shipped!(Pcee2Settings).0);
+        fs::create_dir_all(&dir)
+            .and_then(|_| fs::write(dir.join("PCSX2.ini"), applied.ini))
+            .map_err(|error| ExportError::io(ErrorStage::Configure, &dir, error))?;
+    }
+    Ok(())
+}
+
+/// Stage a pack beside the entry point, then record its new location in
+/// the recipe so a later runtime update needs no original files.
+pub(super) fn textures(
+    request: &ExportRequest,
+    profile: &Profile,
+    content: &ContentSet,
+    root: &Path,
+    cancelled: &AtomicBool,
+) -> Result<Option<PathBuf>, ExportError> {
+    let Some(pack) = &request.game.enhancements.texture_pack else {
+        return Ok(None);
+    };
+    let adapter = profile
+        .textures
+        .ok_or_else(|| invalid("This game doesn't support HD textures."))?;
+    let pack = adapter.inspect(&request.game.rom, pack).map_err(invalid)?;
+    let parent = content.entrypoint.parent().unwrap_or(Path::new(""));
+    let mut taken: HashSet<_> = content
+        .files
+        .iter()
+        .flat_map(|f| f.written())
+        .map(|p| p.to_string_lossy().to_lowercase())
+        .collect();
+    for mut file in pack.files {
+        check_cancelled(cancelled)?;
+        file.relative = parent.join(&file.relative);
+        if !taken.insert(file.relative.to_string_lossy().to_lowercase()) {
+            return Err(invalid(
+                "A texture has the same name as another game file. Choose a different pack.",
+            ));
+        }
+        app_files::copy_content_file(&file, root)?;
+    }
+    Ok(Some(Path::new("content").join(parent).join("textures")))
+}
+
+/// Only use a tool installed with the authoring application. A game or
+/// project may never supply the path to a program to run during export.
+fn converter() -> Option<PathBuf> {
+    let name = format!("chdman{}", std::env::consts::EXE_SUFFIX);
+    let executable = std::env::current_exe().ok()?;
+    let bin = executable.parent()?;
+    let mut roots = vec![bin.join("authoring-tools")];
+    if cfg!(target_os = "macos") {
+        roots.push(bin.join("../Resources/authoring-tools"));
+    }
+    #[cfg(debug_assertions)]
+    if let Some(host) = crate::target::Target::host() {
+        roots.push(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../work/authoring-tools")
+                .join(host.key()),
+        );
+    }
+    roots
+        .into_iter()
+        .map(|dir| dir.join(&name))
+        .find(|path| path.is_file())
+}
+
+fn allowance(limit: u64, staged: u64) -> u64 {
+    // Leave room for the pack index, icon, launcher details, recipe and
+    // sampling uncertainty, even when a large archive has already been staged.
+    (limit - limit / 10)
+        .saturating_sub(staged)
+        .saturating_sub(16 << 20)
+}
+
+pub(super) fn stage(
+    request: &ExportRequest,
+    profile: &Profile,
+    mut content: ContentSet,
+    app: &Path,
+    root: &Path,
+    cancelled: &AtomicBool,
+    progress: &mut impl FnMut(ExportProgress),
+) -> Result<ContentSet, ExportError> {
+    if request.game.target == ExportTarget::Windows
+        && request.game.windows_content.layout == ContentLayout::Automatic
+        && !profile.conversion.is_empty()
+    {
+        if let Some(plan) = Conversion::plan(&content, &profile.conversion)? {
+            let staged = app_files::tree_size(app)?;
+            let available = allowance(windows_pack::PROGRAM_LIMIT, staged);
+            let source = fs::metadata(&request.game.rom)
+                .map_err(|e| ExportError::io(ErrorStage::Stage, &request.game.rom, e))?
+                .len();
+            if source > available && available > 0 {
+                if let Some(tool) = converter() {
+                    if plan.estimated_bytes()? <= available {
+                        let converted = plan.convert(
+                            &tool,
+                            app.parent().unwrap(),
+                            available,
+                            cancelled,
+                            |fraction| {
+                                emit(
+                                    progress,
+                                    ExportStage::Stage,
+                                    0.56 + fraction * 0.10,
+                                    "Compressing and checking the disc",
+                                )
+                            },
+                        )?;
+                        if let Some(game) = converted {
+                            content = game;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for file in &content.files {
+        check_cancelled(cancelled)?;
+        app_files::copy_content_file(file, root)?;
+    }
+    Ok(content)
+}

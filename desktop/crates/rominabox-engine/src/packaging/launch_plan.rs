@@ -116,6 +116,10 @@ pub(super) fn isolated_runtime_config(request: &ExportRequest) -> Result<String,
     let video = crate::shaders::video_driver(&request.game.shaders, &shader_destination(request))
         .map_err(|message| ExportError::new(ErrorStage::Configure, message))?
         .name();
+    let video = crate::systems::find(&request.game.system)
+        .and_then(|system| system.preferred_core())
+        .and_then(|core| crate::enhancements::profile(core, request.game.target.target()).video)
+        .unwrap_or(video);
     let menu_driver = if request.game.show_menu || request.game.splash {
         "rmlui"
     } else {

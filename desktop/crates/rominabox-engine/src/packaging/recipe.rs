@@ -53,6 +53,7 @@ pub(super) fn write(
     rom_relative: &Path,
     content: &ContentSet,
     system: &crate::systems::System,
+    texture_path: Option<&Path>,
 ) -> Result<(), ExportError> {
     let folder = resources.join(FOLDER);
     let copy_in = |source: &Path, name: &str| -> Result<PathBuf, ExportError> {
@@ -106,6 +107,10 @@ pub(super) fn write(
         identity: identity.to_string(),
         game: Game {
             rom: portable(rom_relative),
+            enhancements: crate::enhancements::Selection {
+                texture_pack: texture_path.map(portable),
+                ..request.game.enhancements.clone()
+            },
             icon,
             background,
             firmware,
@@ -138,6 +143,7 @@ pub(crate) fn read(resources: &Path) -> Result<Recipe, String> {
     let game = &mut recipe.game;
     let mut paths: Vec<&mut PathBuf> = vec![&mut game.rom];
     paths.extend(game.icon.as_mut());
+    paths.extend(game.enhancements.texture_pack.as_mut());
     paths.extend(game.background.as_mut());
     paths.extend(game.firmware.iter_mut());
     paths.extend(game.files.added.iter_mut());
