@@ -218,7 +218,24 @@ def window_visibility_check() -> list[str]:
     return []
 
 
+def window_size_check() -> None:
+    """Run the Windows sizing rules on every host without a desktop session."""
+    toolchain.activate()
+    with scratch.scratch("rominabox-window-size-") as made:
+        binary = toolchain.executable(Path(made) / "window-size")
+        subprocess.run(
+            [
+                toolchain.describe()["cc"], "-std=gnu99",
+                "-I", str(FORK / "libretro-common/include"),
+                str(FORK / "tests-other/win32_window_size.c"), "-o", str(binary), "-lm",
+            ],
+            check=True,
+        )
+        subprocess.run([str(binary)], check=True)
+
+
 def main() -> int:
+    window_size_check()
     failures = decision_check()
     if not failures:
         failures.extend(plan_check())
