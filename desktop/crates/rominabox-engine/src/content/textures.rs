@@ -16,6 +16,7 @@ use crate::discs::{self, DiscRead};
 use crate::launch_contract::{resource, Resource};
 
 mod android;
+mod dolphin;
 mod loose;
 use android::AndroidPack;
 
@@ -26,6 +27,7 @@ pub enum TextureAdapter {
     Pcee2,
     Flycast,
     GlideN64,
+    Dolphin,
 }
 
 /// Root directory for the paths returned in a texture plan.
@@ -35,6 +37,8 @@ pub enum TextureLocation {
     Content,
     /// Relative to the system directory for this game.
     System,
+    /// Relative to the core’s per-game save directory.
+    Saves,
 }
 
 /// A pack ready for the usual content staging step.
@@ -55,9 +59,9 @@ impl TextureAdapter {
         match self {
             Self::Pcee2 => Some(PackConversion {
                 suffix: android::SUFFIX,
-                warning: "This pack was made for Android. We’ll convert it when you export the game. For the best image quality, use the PCSX2 version (DDS or PNG) if available.",
+                warning: "This pack was made for Android. We’ll convert it when you export. Some details may be lost. For the best picture, use the PCSX2 version (DDS or PNG) if available.",
             }),
-            Self::Flycast | Self::GlideN64 => None,
+            Self::Flycast | Self::GlideN64 | Self::Dolphin => None,
         }
     }
 
@@ -69,6 +73,7 @@ impl TextureAdapter {
     pub fn location(self) -> TextureLocation {
         match self.mapping() {
             None => TextureLocation::Content,
+            Some(mapping) if mapping.root == "Saves" => TextureLocation::Saves,
             Some(_) => TextureLocation::System,
         }
     }
@@ -76,6 +81,7 @@ impl TextureAdapter {
     pub(crate) fn mapping(self) -> Option<Resource> {
         match self {
             Self::Pcee2 => None,
+            Self::Dolphin => Some(resource!(Dolphin)),
             Self::Flycast => Some(resource!(Flycast)),
             Self::GlideN64 => Some(resource!(GlideN64)),
         }
@@ -85,6 +91,7 @@ impl TextureAdapter {
     pub fn options(self) -> &'static [(&'static str, &'static str)] {
         match self {
             Self::Pcee2 => &[("pcsx2_texture_replacements", "content")],
+            Self::Dolphin => &[("dolphin_load_custom_textures", "enabled")],
             Self::Flycast => &[("reicast_custom_textures", "enabled")],
             Self::GlideN64 => &[
                 ("mupen64plus-rdp-plugin", "gliden64"),
@@ -107,6 +114,7 @@ impl TextureAdapter {
     pub fn inspect(self, game: &Path, pack: &Path) -> Result<TexturePack, String> {
         match self {
             Self::Pcee2 => Pcee2Pack::for_game(game)?.inspect(pack),
+            Self::Dolphin => dolphin::inspect(game, pack),
             Self::Flycast => loose::flycast(game, pack),
             Self::GlideN64 => loose::glide_n64(game, pack),
         }
@@ -546,6 +554,8 @@ pub(super) fn looks_like_pack(path: &Path) -> Result<bool, String> {
             return android::probe(path);
         }
         let found = match adapter {
+            TextureAdapter::Dolphin if info.is_dir() => dolphin::recognize(path)?,
+            TextureAdapter::GlideN64 if info.is_dir() => loose::looks_like_rice(path)?,
             TextureAdapter::Flycast if info.is_dir() => loose::looks_like_flycast(path)?,
             TextureAdapter::Pcee2 if info.is_dir() => {
                 let mut probe = ReplacementProbe::default();

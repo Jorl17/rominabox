@@ -185,11 +185,14 @@ and any portable folder beside it in place.
 ### Read-only resources
 
 Prefer a core option for a resource directory. For a core that opens files
-directly under `system`, declare the directory and its source under
+directly, declare the per-game root, the directory and its source under
 `content` with `RIB_RESOURCE` in
 [`launch_contract.inc`](../desktop/src-tauri/launcher/launch_contract.inc).
 Include only the declared directory in the launch plan. Never redirect
-the whole system folder. PCEE2 reads textures beside the disc directly.
+the whole system or save folder. PCEE2 reads textures beside the disc directly.
+GLideN64 reads Rice files in `system/Mupen64plus/hires_texture/<title>`.
+Dolphin uses `saves/User/Load/Textures/<game ID>` because the frontend
+provides a save directory. Ordinary saves stay writable alongside the mapping.
 
 For cores that use the libretro file interface, map only the resource
 subdirectory through that interface. Flycast on Windows and macOS reads the

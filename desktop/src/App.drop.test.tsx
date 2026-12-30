@@ -214,6 +214,9 @@ describe("a file dropped on the window", () => {
         expect(document.querySelector("[role=tooltip]")?.textContent).toContain(
           "DDS or PNG",
         );
+        expect(document.querySelector("[role=tooltip]")?.textContent).toContain(
+          "Some details may be lost",
+        );
         expect(
           container.querySelector<HTMLDetailsElement>(".texture-pack")?.open,
         ).toBe(false);

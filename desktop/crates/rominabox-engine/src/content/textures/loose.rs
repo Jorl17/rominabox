@@ -270,6 +270,19 @@ fn portable_id(id: String) -> Option<String> {
         .then_some(id)
 }
 
+pub(super) fn looks_like_rice(root: &Path) -> Result<bool, String> {
+    super::find_file(root, |file, _| {
+        let title = file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.split_once('#'));
+        Ok(
+            title.is_some_and(|(name, _)| !name.is_empty() && rice_filename(name, file).is_some())
+                && image::image_dimensions(file).is_ok(),
+        )
+    })
+}
+
 // Build the exact Rice filename expected by GLideN64 on case-sensitive
 // systems, including optional palette IDs and wildcard texture IDs.
 fn rice_filename(title: &str, path: &Path) -> Option<String> {

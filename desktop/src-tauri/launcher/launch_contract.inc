@@ -67,7 +67,7 @@
 #define RIB_SHIPPED_FILES(name, app, data)
 #endif
 #ifndef RIB_RESOURCE
-#define RIB_RESOURCE(name, source, directory, access)
+#define RIB_RESOURCE(name, source, directory, access, root)
 #endif
 
 RIB_APP_FILE(Plan, "launch.plan")
@@ -88,10 +88,11 @@ RIB_WINDOWS_PART(Player, "Runtime/retroarch.exe")
 RIB_PLAN_FIELD(Identity, "identity")
 RIB_PLAN_FIELD(Content, "content")
 /* Only a declared directory can be requested. The source is always
- * relative to the resolved content folder, the directory to system. */
+ * relative to the resolved content folder, the directory to the named per-game root. */
 RIB_PLAN_FIELD(Resource, "resource")
-RIB_RESOURCE(Flycast, "textures", "dc/textures", Vfs)
-RIB_RESOURCE(GlideN64, "textures", "Mupen64plus/hires_texture", Native)
+RIB_RESOURCE(Flycast, "textures", "dc/textures", Vfs, Firmware)
+RIB_RESOURCE(GlideN64, "textures", "Mupen64plus/hires_texture", Native, Firmware)
+RIB_RESOURCE(Dolphin, "textures", "User/Load/Textures", Native, Saves)
 RIB_PLAN_FIELD(Title, "title")
 /* The console's id, as in desktop/systems.json, and its name, for the
  * game's manifest. */

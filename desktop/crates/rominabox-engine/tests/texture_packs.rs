@@ -505,7 +505,7 @@ fn a_zipped_game_with_extra_images_is_still_a_game() {
 }
 
 #[test]
-fn ordinary_archives_and_inactive_texture_formats_remain_other_files() {
+fn ordinary_archives_and_unrecognized_images_remain_other_files() {
     use rominabox_engine::content::split_drop;
     let root = Scratch::dir("texture-drop");
     let game = game(&root);
@@ -517,11 +517,17 @@ fn ordinary_archives_and_inactive_texture_formats_remain_other_files() {
     let images = root.join("Images");
     fs::create_dir(&images).unwrap();
     fs::write(images.join("aabbccdd.png"), png()).unwrap();
-    fs::write(images.join("MY-GAME#12a4bcde#0#2_all.png"), png()).unwrap();
+    fs::write(images.join("MY-GAME#12a4bcde#0#2_cover.png"), png()).unwrap();
     let drop = split_drop(&[game.clone(), docs.clone(), images.clone()]).unwrap();
     assert_eq!(drop.rom, Some(game));
-    assert_eq!(drop.added, [docs, images]);
+    assert_eq!(drop.added, [docs.clone(), images.clone()]);
     assert!(drop.texture_pack.is_none());
+
+    // A real Rice suffix identifies a Nintendo 64 pack even before game lookup.
+    fs::write(images.join("MY-GAME#12a4bcde#0#2_all.png"), png()).unwrap();
+    let drop = split_drop(&[docs.clone(), images.clone()]).unwrap();
+    assert_eq!(drop.rom, Some(docs));
+    assert_eq!(drop.texture_pack, Some(images));
 }
 
 #[test]
@@ -623,4 +629,70 @@ fn offer_loose_dreamcast_packs_for_single_and_combined_exports() {
             c["key"] == "precache" && c["group"] == "textures" && c["default"] == "disabled"
         }));
     }
+}
+
+#[test]
+fn gamecube_selects_the_right_region_for_a_folder_drop() {
+    use rominabox_engine::content::textures::TextureLocation;
+    let root = Scratch::dir("dolphin-pack");
+    let pack = root.join("Textures");
+    let name = "tex1_64x64_m_1234567890abcdef_14.png";
+    let mut disc = [0; 32];
+    disc[..6].copy_from_slice(b"GAMP01");
+    disc[28..].copy_from_slice(&[0xC2, 0x33, 0x9F, 0x3D]);
+    let game = root.join("title.gcm");
+    fs::write(&game, disc).unwrap();
+    let adapter = TextureAdapter::Dolphin;
+    assert_eq!(adapter.location(), TextureLocation::Saves);
+    assert!(!adapter.accepts_zip());
+    for id in ["GAME01", "GAM", "GAMP01"] {
+        let sub = pack.join(id).join("Menus");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join(name), png()).unwrap();
+        if id == "GAME01" {
+            assert!(adapter.inspect(&game, &pack).is_err());
+            continue;
+        }
+        let plan = adapter.inspect(&game, &pack).unwrap();
+        assert_eq!(plan.files.len(), 1);
+        assert_eq!(plan.files[0].source, sub.join(name));
+        assert_eq!(
+            plan.files[0].relative,
+            Path::new("User/Load/Textures/GAMP01").join(name)
+        );
+    }
+    let rvz = root.join("title.rvz");
+    let mut header = vec![0; 0x58];
+    header[..4].copy_from_slice(b"RVZ\x01");
+    header.extend_from_slice(&disc);
+    fs::write(&rvz, header).unwrap();
+    let rice = root.join("Rice");
+    fs::create_dir(&rice).unwrap();
+    fs::write(rice.join("TITLE#12a4bcde#0#2_all.png"), png()).unwrap();
+    let cart = cartridge(&root, "TITLE", 1);
+    for (system, game, folder) in [
+        ("gamecube", game, &pack),
+        ("gamecube", rvz, &pack),
+        ("n64", cart, &rice),
+    ] {
+        for order in [
+            [game.clone(), folder.clone()],
+            [folder.clone(), game.clone()],
+        ] {
+            let drop = rominabox_engine::content::split_drop(&order).unwrap();
+            assert_eq!(drop.texture_pack.as_ref(), Some(folder));
+            assert_eq!(drop.rom.as_ref(), Some(&game));
+        }
+        for target in ["windows", "macos"] {
+            let query: rominabox_engine::enhancements::Query =
+                serde_json::from_value(serde_json::json!({
+                    "system":system,"target":target,"pack":{"rom":game,"path":folder}
+                }))
+                .unwrap();
+            let checked = serde_json::to_value(query.check().unwrap()).unwrap();
+            assert_eq!(checked["textures"]["images"], 1);
+        }
+    }
+    fs::write(pack.join("GAMP01/Menus").join(name), b"incomplete").unwrap();
+    assert!(adapter.inspect(&root.join("title.gcm"), &pack).is_err());
 }

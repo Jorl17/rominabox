@@ -361,7 +361,7 @@ fn next_field(text: &str) -> Option<(&str, &str)> {
     })
 }
 
-fn m3u_first(path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn m3u_first(path: &Path) -> Result<PathBuf, String> {
     let text =
         std::fs::read_to_string(path).map_err(|_| "The playlist could not be read.".to_owned())?;
     let line = text
@@ -512,7 +512,7 @@ fn playstation_serial(bytes: &[u8]) -> Option<PlaystationHit> {
     None
 }
 
-fn gamecube_header(bytes: &[u8]) -> Option<String> {
+pub(crate) fn gamecube_header(bytes: &[u8]) -> Option<String> {
     if bytes.get(0x1C..0x20) != Some(&[0xC2, 0x33, 0x9F, 0x3D]) {
         return None;
     }

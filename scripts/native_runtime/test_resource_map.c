@@ -67,7 +67,11 @@ int main(int argc, char **argv) {
     CHECK(!rib_resource_begin(data, "", &owner) && !fs_exists(other) && has_sample(relocated));
     fs_lock_release(&owner);
 
-    CHECK(!rib_resource_begin(data, selected, &owner));
+    JOIN(other, data, "saves/User/Load/Textures");
+    CHECK(!rib_resource_begin(data, "User/Load/Textures", &owner));
+    CHECK(!rib_resource_attach(data, "User/Load/Textures", moved, &owner) && has_sample(other));
+    fs_lock_release(&owner);
+    CHECK(!rib_resource_begin(data, selected, &owner) && !fs_exists(other) && has_sample(relocated));
     CHECK(!fs_make_directory(link));
     CHECK(rib_resource_attach(data, selected, moved, &owner) < 0 && fs_is_directory(link));
     CHECK(!fs_remove_directory(link));

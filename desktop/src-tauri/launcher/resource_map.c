@@ -8,15 +8,17 @@ typedef struct {
     const char *source;
     const char *directory;
     enum { Native, Vfs } access;
+    const char *root;
 } Resource;
 
+#define RIB_SHIPPED_FILES(name, app, data) static const char root_##name[] = data;
+#define RIB_PLAYER_FOLDER(name, data) static const char root_##name[] = data;
+#include "launch_contract.inc"
+
 static const Resource resources[] = {
-#define RIB_RESOURCE(name, source, directory, access) {source, directory, access},
+#define RIB_RESOURCE(name, source, directory, access, root) {source, directory, access, root_##root},
 #include "launch_contract.inc"
 };
-
-#define RIB_SHIPPED_FILES(name, app, data) static const char shipped_##name[] = data;
-#include "launch_contract.inc"
 
 #define CAP LAUNCH_PATH_CAP
 #define RECORD ".rib-resource"
@@ -34,9 +36,9 @@ static const Resource *lookup(const char *directory) {
 /* Check each component below the trusted root before visiting its
  * children. Never create missing parents while removing an old mapping. */
 static int location(char *path, const char *data, const Resource *resource, int create) {
-    char system[CAP], *cursor;
-    if (!fs_is_directory(data) || fs_join(system, CAP, data, shipped_Firmware) ||
-        fs_join(path, CAP, system, resource->directory))
+    char parent[CAP], *cursor;
+    if (!fs_is_directory(data) || fs_join(parent, CAP, data, resource->root) ||
+        fs_join(path, CAP, parent, resource->directory))
         return -1;
     for (cursor = path + strlen(data) + 1; *cursor; ++cursor) {
         if (*cursor == fs_separator) {

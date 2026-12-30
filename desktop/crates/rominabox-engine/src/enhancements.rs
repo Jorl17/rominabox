@@ -347,6 +347,7 @@ pub fn profile(core: &Core, target: Target) -> Profile {
             );
         }
         "mupen64plus_next" => {
+            p.textures = Some(TextureAdapter::GlideN64);
             let mut values = vec![("0", "Automatic")];
             values.extend_from_slice(&FACTORS[..8]);
             p.detail("mupen64plus-EnableNativeResFactor", &values);
@@ -361,6 +362,10 @@ pub fn profile(core: &Core, target: Target) -> Profile {
             );
         }
         "dolphin" => {
+            p.textures = Some(TextureAdapter::Dolphin);
+            p.control(Precache, Group::Textures, "Load the whole pack at startup",
+                "Can reduce pauses during play. Large packs need more memory and take longer to start.",
+                Key("dolphin_cache_custom_textures"), "disabled", SWITCH);
             p.detail("dolphin_efb_scale", FACTORS);
             p.control(
                 Widescreen,
