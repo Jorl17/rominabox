@@ -253,3 +253,39 @@ fn an_uninstall_given_a_folder_that_is_not_absolute_or_an_identifier_that_is_not
     let failures = relative.data_removed();
     assert_eq!(failures.len(), 1, "{failures:?}");
 }
+
+#[test]
+fn deleting_application_data_removes_only_verified_installed_content() {
+    use sha2::{Digest, Sha256};
+    let root = rominabox_scratch::Scratch::dir("rominabox-installed-content");
+    let installation = Installation {
+        local: root.join("Local"),
+        roaming: root.join("Roaming"),
+        identifier: "builder".into(),
+        command_line: root.join("bin"),
+        environment: String::new(),
+    };
+    let game = "1234567890abcdef12345678";
+    let parent = installation.local.join(r"ROM-in-a-Box\Content").join(game);
+    let list = format!("4\t{:x}\t{:x}\tdisc.iso\n", Sha256::digest(b"disc"), Sha256::digest(b"discdisc"));
+    let revision = format!("{:x}", Sha256::digest(list));
+    let installed = parent.join(&revision);
+    let choice = installed.with_extension("choice");
+    let refusal = parent.join(format!("{}.choice", "a".repeat(64)));
+    let unrelated = parent.join("b".repeat(64)).join("disc.iso");
+    file(&unrelated);
+    fs::create_dir_all(&installed).unwrap();
+    fs::write(installed.join(".rominabox"), format!("RIBCONTENT1\t{game}\t{revision}")).unwrap();
+    fs::write(&choice, "portable").unwrap();
+    fs::write(&refusal, "declined").unwrap();
+    let disc = installed.join("disc.iso");
+    fs::write(&disc, "copy").unwrap();
+    installation.data_removed();
+    assert_eq!(fs::read(&disc).unwrap(), b"copy");
+    assert!(choice.exists());
+    fs::write(&disc, "disc").unwrap();
+    assert!(installation.data_removed().is_empty());
+    assert!(!installed.exists(), "installed game left behind");
+    assert!(!choice.exists() && !refusal.exists());
+    assert!(unrelated.exists());
+}
