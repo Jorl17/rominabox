@@ -20,6 +20,9 @@
 .texture-pack [role="status"] {
   color: var(--accent);
 }
+.texture-pack > summary .help-button {
+  color: var(--warning);
+}
 .waiting-pack .text-button {
   margin-left: 10px;
 }

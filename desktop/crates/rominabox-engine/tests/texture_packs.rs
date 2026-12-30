@@ -475,7 +475,10 @@ fn a_zipped_game_with_extra_images_is_still_a_game() {
     use rominabox_engine::content::split_drop;
     let root = Scratch::dir("texture-drop");
     let zip = root.join("Game.zip");
-    archive(&zip, &[("Game.nes", b"NES"), ("aabbccdd-00001111.png", &png())]);
+    archive(
+        &zip,
+        &[("Game.nes", b"NES"), ("aabbccdd-00001111.png", &png())],
+    );
     let drop = split_drop(std::slice::from_ref(&zip)).unwrap();
     assert_eq!(drop.rom, Some(zip));
     assert!(drop.texture_pack.is_none());

@@ -194,9 +194,14 @@ impl ProgramBudget {
     }
 
     pub(super) fn reserve(&mut self, size: u64, name_bytes: usize) {
+        self.reserve_files(size, 1, name_bytes);
+    }
+
+    pub(super) fn reserve_files(&mut self, size: u64, count: usize, name_bytes: usize) {
         self.staged = self.staged.saturating_add(size);
         self.total = self.total.saturating_add(size)
-            .saturating_add(size / 128 + name_bytes as u64 + 160);
+            .saturating_add(size / 128)
+            .saturating_add((name_bytes as u64 + 160).saturating_mul(count as u64));
     }
 
     pub(super) fn file(&mut self, path: &Path, name_bytes: usize) -> Result<(), ExportError> {

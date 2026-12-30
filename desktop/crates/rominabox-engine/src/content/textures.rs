@@ -14,7 +14,9 @@ use zip::ZipArchive;
 use super::{extension_of, ContentFile, FileRole, Staging};
 use crate::discs::{self, DiscRead};
 
+mod android;
 mod loose;
+use android::AndroidPack;
 
 /// Select the naming, image formats and placement supported by a core.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -37,6 +39,7 @@ pub enum TextureLocation {
 /// A pack ready for the usual content staging step.
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct TexturePack {
+    pub(crate) conversion: Option<AndroidPack>,
     /// Destinations relative to the directory in [`TextureAdapter::location`].
     pub files: Vec<ContentFile>,
     /// Bytes to ship, including archive headers and any compression.
@@ -46,6 +49,21 @@ pub struct TexturePack {
 }
 
 impl TextureAdapter {
+    /// Archive formats that need conversion before we can use the images.
+    pub(crate) fn conversion(self) -> Option<PackConversion> {
+        match self {
+            Self::Pcee2 => Some(PackConversion {
+                suffix: android::SUFFIX,
+                warning: "This pack was made for Android. We’ll convert it when you export the game. For the best image quality, use the PCSX2 version (DDS or PNG) if available.",
+            }),
+            Self::Flycast | Self::GlideN64 => None,
+        }
+    }
+
+    pub(crate) fn converts(self, path: &Path) -> bool {
+        self.conversion().is_some_and(|format| format.matches(path))
+    }
+
     /// Where to stage the files returned by [`Self::inspect`].
     pub fn location(self) -> TextureLocation {
         match self {
@@ -83,6 +101,20 @@ impl TextureAdapter {
             Self::Flycast => loose::flycast(game, pack),
             Self::GlideN64 => loose::glide_n64(game, pack),
         }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct PackConversion {
+    suffix: &'static str,
+    warning: &'static str,
+}
+
+impl PackConversion {
+    fn matches(&self, path: &Path) -> bool {
+        path.file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.to_ascii_lowercase().ends_with(self.suffix))
     }
 }
 
@@ -137,10 +169,16 @@ impl Pcee2Pack {
             }
             self.check_serial(root)?;
             self.folder(root)?;
+        } else if info.is_file() && TextureAdapter::Pcee2.converts(root) {
+            let stem = root.with_extension("").with_extension("");
+            self.check_serial(&stem)?;
+            return AndroidPack::inspect(root, &self.serial);
         } else if info.is_file() && extension_of(root) == "zip" {
             self.add_zip(root, info.len())?;
         } else {
-            return Err("Choose a ZIP file or a folder of HD textures.".into());
+            return Err(
+                "Choose a texture pack (.zip or .tar.zst) or a folder of HD textures.".into(),
+            );
         }
 
         if self.names.is_empty() {
@@ -467,13 +505,7 @@ fn find_file(
 /// Only probe formats that we offer in a game profile. Identification here
 /// needs one image. At selection and export we check the entire pack against
 /// the game, including its serial and any duplicate names.
-pub(super) fn looks_like_pack(path: &Path) -> bool {
-    if !path.is_dir() && extension_of(path) != "zip" {
-        return false;
-    }
-    let Ok(info) = metadata(path) else {
-        return false;
-    };
+pub(super) fn looks_like_pack(path: &Path) -> Result<bool, String> {
     static ADAPTERS: std::sync::OnceLock<Vec<TextureAdapter>> = std::sync::OnceLock::new();
     let adapters = ADAPTERS.get_or_init(|| {
         let mut active = Vec::new();
@@ -492,32 +524,49 @@ pub(super) fn looks_like_pack(path: &Path) -> bool {
         }
         active
     });
+    let Ok(info) = metadata(path) else {
+        return Ok(false);
+    };
     if info.is_dir() {
         // A game folder can also contain a texture pack. Keep the ordinary
         // folder drop and let the author select any enhancements separately.
         let Ok(entries) = fs::read_dir(path) else {
-            return false;
+            return Ok(false);
         };
         if entries.flatten().any(|entry| {
             entry.file_type().is_ok_and(|kind| kind.is_file())
                 && super::drop_selection::game_candidate(&entry.path())
         }) {
-            return false;
+            return Ok(false);
         }
     }
-    adapters.iter().any(|adapter| match adapter {
-        TextureAdapter::Pcee2 if info.is_dir() => find_file(path, |file, size| {
-            if extension_of(file) == "zip" {
-                return Ok(archive_has_replacement(file));
+    for adapter in adapters {
+        if info.is_file() && adapter.converts(path) {
+            return android::probe(path);
+        }
+        let found = match adapter {
+            TextureAdapter::Pcee2 if info.is_dir() => {
+                let mut probe = ReplacementProbe::default();
+                let found = find_file(path, |file, size| {
+                    if extension_of(file) == "zip" {
+                        return archive_has_replacement(file);
+                    }
+                    Ok(probe.candidate(file)
+                        && File::open(file)
+                            .is_ok_and(|image| image_header(image, &extension_of(file), size)))
+                });
+                probe.result(found?)?
             }
-            Ok(distinctive_replacement(file)
-                && File::open(file)
-                    .is_ok_and(|image| image_header(image, &extension_of(file), size)))
-        })
-        .unwrap_or(false),
-        TextureAdapter::Pcee2 => info.is_file() && archive_has_replacement(path),
-        TextureAdapter::GlideN64 | TextureAdapter::Flycast => false,
-    })
+            TextureAdapter::Pcee2 if info.is_file() && extension_of(path) == "zip" => {
+                archive_has_replacement(path)?
+            }
+            _ => false,
+        };
+        if found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Short hexadecimal names such as 1-2.png also occur in ordinary picture
@@ -532,26 +581,63 @@ fn distinctive_replacement(path: &Path) -> bool {
                 .is_some_and(|(_, flags)| flags.len() == 8))
 }
 
-fn archive_has_replacement(path: &Path) -> bool {
+/// A single numbered picture can also occur in a manual. With several
+/// texture IDs or a replacements folder, explain an unreadable pack.
+#[derive(Default)]
+struct ReplacementProbe {
+    ids: usize,
+    replacements: bool,
+}
+
+impl ReplacementProbe {
+    fn candidate(&mut self, path: &Path) -> bool {
+        if !matches!(
+            extension_of(path).as_str(),
+            "png" | "dds" | "ktx" | "ktx2" | "webp"
+        ) {
+            return false;
+        }
+        self.replacements |= path.ancestors().skip(1).any(is_replacements);
+        if !distinctive_replacement(path) {
+            return false;
+        }
+        self.ids += 1;
+        true
+    }
+
+    fn result(self, found: bool) -> Result<bool, String> {
+        if !found && (self.replacements || self.ids > 1) {
+            return Err("This looks like an HD texture pack, but we couldn’t read the images. Choose a PCSX2 pack with the original PNG or DDS files.".into());
+        }
+        Ok(found)
+    }
+}
+
+fn archive_has_replacement(path: &Path) -> Result<bool, String> {
     let Ok(file) = File::open(path) else {
-        return false;
+        return Ok(false);
     };
     let Ok(mut zip) = ZipArchive::new(BufReader::new(file)) else {
-        return false;
+        return Ok(false);
     };
-    let Some(name) = zip
-        .file_names()
-        .find(|name| distinctive_replacement(Path::new(name)))
-        .map(str::to_owned)
-    else {
-        return false;
-    };
-    let Ok(image) = zip.by_name(&name) else {
-        return false;
-    };
-    if image.is_symlink() || image.enclosed_name().is_none() {
-        return false;
+    let mut probe = ReplacementProbe::default();
+    let mut candidate = None;
+    for name in zip.file_names() {
+        let path = Path::new(name);
+        if !name.ends_with('/') && super::drop_selection::game_candidate(path) {
+            return Ok(false);
+        }
+        if probe.candidate(path) && candidate.is_none() {
+            candidate = Some(name.to_owned());
+        }
     }
-    let size = image.size();
-    image_header(image, &extension_of(Path::new(&name)), size)
+    let found = candidate.is_some_and(|name| {
+        zip.by_name(&name).is_ok_and(|image| {
+            let size = image.size();
+            !image.is_symlink()
+                && image.enclosed_name().is_some()
+                && image_header(image, &extension_of(Path::new(&name)), size)
+        })
+    });
+    probe.result(found)
 }

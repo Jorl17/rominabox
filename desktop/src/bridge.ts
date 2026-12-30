@@ -112,7 +112,11 @@ export type Available = {
   controls: GameOption[];
   settingsImport: Adapter | null;
   intelMacsAvailable: boolean;
-  textures: { acceptsZip: boolean; images?: number } | null;
+  textures: {
+    acceptsZip: boolean;
+    images?: number;
+    conversion?: { suffix: string; warning: string };
+  } | null;
 };
 export type OptionQuery = {
   readonly system: string;
@@ -131,14 +135,12 @@ export function enhancements(request: OptionQuery): Promise<Available> {
   );
 }
 
-export async function pickTextures(directory: boolean) {
+export async function pickTextures(directory: boolean, extensions: string[]) {
   const path = await open({
     multiple: false,
     directory,
     title: "Choose an HD texture pack",
-    filters: directory
-      ? undefined
-      : [{ name: "Texture pack", extensions: ["zip"] }],
+    filters: directory ? undefined : [{ name: "Texture pack", extensions }],
   });
   return typeof path === "string" ? path : null;
 }

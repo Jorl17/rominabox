@@ -482,9 +482,15 @@ def crates() -> list[Component]:
             info = json.loads(vcs.read_text(encoding="utf-8"))
             found = repository_texts(repository, info["git"]["sha1"], info.get("path_in_vcs", ""))
             return [*found, *shipped] if found else []
+        source = package["source"]
+        if source.startswith("git+"):
+            url, _, revision = source[4:].partition("#")
+            origin = f"{url.partition('?')[0]} at {revision}"
+        else:
+            origin = f"crates.io: {name} {version}" + (f", {repository}" if repository else "")
         found.append(Component(
             "crates", f"{name}-{version}", name, version,
-            f"crates.io: {name} {version}" + (f", {repository}" if repository else ""),
+            origin,
             ", ".join(sorted(users)), read, own, package.get("license") or "",
             clarified.get(name, {}).get("note", "")))
     return found

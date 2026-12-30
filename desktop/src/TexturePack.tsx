@@ -1,4 +1,9 @@
-import { ChevronRight, FolderOpen, FileArchive } from "lucide-react";
+import {
+  ChevronRight,
+  FolderOpen,
+  FileArchive,
+  TriangleAlert,
+} from "lucide-react";
 import * as bridge from "./bridge";
 import { Help } from "./Help";
 import { baseName } from "./shaderFiles";
@@ -7,12 +12,18 @@ import { GameChoice, type Options } from "./GameOptions";
 export function TexturePack({ options }: { options: Options }) {
   const { available, checking, value, add, remove, fail } = options;
   if (!available?.textures) return null;
-  const zip = available.textures.acceptsZip;
+  const { acceptsZip, conversion } = available.textures;
+  const extensions = acceptsZip ? ["zip"] : [];
+  if (conversion) extensions.push(conversion.suffix.split(".").at(-1)!);
+  const warning =
+    conversion && value.texturePack?.toLowerCase().endsWith(conversion.suffix)
+      ? conversion.warning
+      : null;
   const controls = available.controls.filter((c) => c.group === "textures");
   async function choose(directory: boolean) {
     if (!bridge.native) return;
     try {
-      const file = await bridge.pickTextures(directory);
+      const file = await bridge.pickTextures(directory, extensions);
       if (file) await add(file);
     } catch (error) {
       fail(error);
@@ -39,10 +50,17 @@ export function TexturePack({ options }: { options: Options }) {
             ? "Checking the pack…"
             : value.texturePack && <>Applied · {baseName(value.texturePack)}</>}
         </span>
+        {!checking && warning && (
+          <Help label="Texture pack conversion" icon={TriangleAlert}>
+            {warning}
+          </Help>
+        )}
       </summary>
       <div className="texture-picker">
         <div>
-          {zip ? "Drop a folder or ZIP file here." : "Drop a folder here."}{" "}
+          {extensions.length
+            ? "Drop a texture pack or folder here."
+            : "Drop a folder here."}{" "}
           <Help label="About HD texture packs">
             Replace artwork in the game with more detailed images. Choose a pack
             made for this edition. It can make the app larger and use more
@@ -58,14 +76,14 @@ export function TexturePack({ options }: { options: Options }) {
             <FolderOpen size={16} />
             Choose folder
           </button>
-          {zip && (
+          {extensions.length > 0 && (
             <button
               className="secondary"
               disabled={checking}
               onClick={() => choose(false)}
             >
               <FileArchive size={16} />
-              Choose ZIP
+              Choose file
             </button>
           )}
           {value.texturePack && (

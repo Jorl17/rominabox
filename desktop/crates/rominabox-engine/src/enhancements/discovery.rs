@@ -40,6 +40,8 @@ pub struct Available {
 struct Textures {
     accepts_zip: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    conversion: Option<crate::content::textures::PackConversion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     images: Option<usize>,
 }
 
@@ -86,6 +88,7 @@ impl Query {
             intel_macs_available,
             textures: profile.textures.map(|adapter| Textures {
                 accepts_zip: adapter.accepts_zip(),
+                conversion: adapter.conversion(),
                 images,
             }),
         })

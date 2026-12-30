@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Info } from "lucide-react";
+import { Info, type LucideIcon } from "lucide-react";
 
 /** A tooltip for the element in `anchor`, above it where there is room and
  * below it otherwise, placed in the viewport so that it stays readable inside
@@ -61,9 +61,11 @@ function useTip<T extends HTMLElement>() {
 export function Help({
   children,
   label = "More information",
+  icon: Icon = Info,
 }: {
   children: ReactNode;
   label?: string;
+  icon?: LucideIcon;
 }) {
   const { id, anchor, open, setOpen, popup } = useTip<HTMLButtonElement>();
   return (
@@ -82,7 +84,7 @@ export function Help({
         onBlur={() => setOpen(false)}
         onClick={() => setOpen(true)}
       >
-        <Info size={16} />
+        <Icon size={16} />
       </button>
       {popup(children)}
     </span>

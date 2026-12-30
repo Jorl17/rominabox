@@ -245,8 +245,7 @@ export function App() {
     setBusy(null);
     setStep(0);
   }
-  // A patch may become the entry disc during lookup. Wait for that disc
-  // before checking the pack, regardless of which file arrived first.
+  // Wait for the entry disc before checking a pack dropped with a patch.
   useEffect(() => {
     if (!pendingPack || busy || step !== 1 || !info || !options.request) return;
     setPendingPack(null);
@@ -605,6 +604,7 @@ export function App() {
           if (request !== generation.current) return;
           if (texturePack) setPendingPack(texturePack);
           else if (target === "icon") return loadPicture(target, paths[0]);
+          else fail("To include this file with the game, choose Add files…");
         })
         .catch(fail);
     } else if (target === "background")

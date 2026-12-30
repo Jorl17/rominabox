@@ -549,7 +549,7 @@ where
     }
     let content_directory = resources.join("content");
     let profile = crate::enhancements::profile(selected_core,targets[0]);
-    let texture_path = enhancements::textures(request, &profile, &collected_content, &content_directory, cancelled)?;
+    let texture_path = enhancements::textures(request, &profile, &collected_content, &content_directory, cancelled, progress)?;
     stage_played_patches(&collected_content.played_patches, &request.game.rom, &resources.join(shipped!(Patches).0))?;
     // We ship the design's fonts in the menu stage, with the menu or the splash.
     let fonts = if request.game.show_menu || request.game.splash {

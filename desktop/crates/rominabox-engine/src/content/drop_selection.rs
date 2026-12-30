@@ -31,7 +31,7 @@ pub fn split_drop(paths: &[PathBuf]) -> Result<DropSelection, String> {
     }
     let mut drop = DropSelection::default();
     for path in paths {
-        if textures::looks_like_pack(path) {
+        if textures::looks_like_pack(path)? {
             if let Some(pack) = &drop.texture_pack {
                 if !same_file(pack, path) {
                     return Err("Choose one HD texture pack at a time.".into());

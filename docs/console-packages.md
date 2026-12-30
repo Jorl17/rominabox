@@ -343,6 +343,8 @@ Declare the choices for a component and target in [`enhancements::profile`](../d
 
 Register a texture adapter only for builds where we can identify the game, validate the pack and put its files where the core reads them. For PCEE2 we keep a ZIP intact, or place loose replacements under `textures/<serial>/replacements` beside the game. We load replacements in the background by default. See [settings import and project storage](project-archives.md) and [lossless disc conversion](native-runtime.md#game-files-on-windows-and-macos).
 
+For ARMSX2 packs we keep the original archive in the project. During export we use [astc2dds](https://github.com/Jorl17/astc2dds) to convert the full-resolution images to BC3 DDS files in the same replacements folder. We estimate the Windows package size from the pixel count and the DDS headers. The exported game contains neither the converter nor the Android archive.
+
 ## Commands
 
 From `desktop/`:

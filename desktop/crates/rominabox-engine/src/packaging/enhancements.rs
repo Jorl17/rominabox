@@ -47,6 +47,7 @@ pub(super) fn textures(
     content: &ContentSet,
     root: &Path,
     cancelled: &AtomicBool,
+    progress: &mut impl FnMut(ExportProgress),
 ) -> Result<Option<PathBuf>, ExportError> {
     let Some(pack) = &request.game.enhancements.texture_pack else {
         return Ok(None);
@@ -54,6 +55,7 @@ pub(super) fn textures(
     let adapter = profile
         .textures
         .ok_or_else(|| invalid("This game doesn't support HD textures."))?;
+    check_cancelled(cancelled)?;
     let pack = adapter.inspect(&request.game.rom, pack).map_err(invalid)?;
     let parent = content.entrypoint.parent().unwrap_or(Path::new(""));
     let mut taken: HashSet<_> = content
@@ -62,6 +64,39 @@ pub(super) fn textures(
         .flat_map(|f| f.written())
         .map(|p| p.to_string_lossy().to_lowercase())
         .collect();
+    if let Some(conversion) = pack.conversion {
+        let relative = parent.join(&conversion.directory);
+        let key = relative.to_string_lossy().to_lowercase();
+        if taken
+            .iter()
+            .any(|name| Path::new(name).starts_with(&key) || Path::new(&key).starts_with(name))
+        {
+            return Err(invalid(
+                "The game already contains a file in the HD texture folder. Choose a single pack.",
+            ));
+        }
+        let destination = root.join(relative);
+        let directory = destination.parent().unwrap();
+        fs::create_dir_all(directory)
+            .map_err(|error| ExportError::io(ErrorStage::Stage, directory, error))?;
+        let result = conversion.convert(&destination, |done| {
+            if done.is_multiple_of(100) {
+                emit(
+                    progress,
+                    ExportStage::Stage,
+                    0.10 + 0.08 * done as f32 / pack.count as f32,
+                    &format!("Converting HD textures ({done} of {})", pack.count),
+                );
+            }
+            if check_cancelled(cancelled).is_err() {
+                std::ops::ControlFlow::Break(())
+            } else {
+                std::ops::ControlFlow::Continue(())
+            }
+        });
+        check_cancelled(cancelled)?;
+        result.map_err(|message| ExportError::new(ErrorStage::Stage, message))?;
+    }
     for mut file in pack.files {
         check_cancelled(cancelled)?;
         file.relative = parent.join(&file.relative);

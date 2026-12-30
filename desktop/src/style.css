@@ -666,7 +666,7 @@ main {
 .advanced > .fast-forward-speed {
   margin: 2px 0 14px 32px;
 }
-.advanced[open] > summary svg {
+.advanced[open] > summary > svg:first-child {
   transform: rotate(90deg);
 }
 .advanced textarea {

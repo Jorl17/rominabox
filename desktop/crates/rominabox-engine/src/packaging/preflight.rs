@@ -84,6 +84,13 @@ fn estimate(request: &ExportRequest, limit: u64) -> Result<bool, String> {
             {
                 budget.reserve(known_size(&path, 0), name.len() + 64);
             }
+        } else if let Some(adapter) = crate::enhancements::for_game(&game.system, TARGET)?
+            .textures
+            .filter(|adapter| adapter.converts(pack))
+        {
+            let plan = adapter.inspect(&game.rom, pack)?;
+            // Reserve room for the original ID, the serial and the content path.
+            budget.reserve_files(plan.bytes, plan.count, 256);
         } else {
             budget.reserve(known_size(pack, 0), 96);
         }

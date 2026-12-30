@@ -23,7 +23,9 @@ For the full list of features, see [rominabox.app](https://www.rominabox.app).
 
 On the **Menu** step, open **Advanced** to change how a game looks or plays. The choices depend on the console and the computers you want to play on. You can leave them alone.
 
-For PlayStation 2 you need a [prepared PCEE2 core](docs/build-pcee2.md#use-the-local-build) for Windows x64 or Apple silicon. Choose the BIOS you copied from your console. To sharpen 3D graphics, try a higher **Internal Resolution** under **Game graphics**. To replace artwork, drop a matching texture pack with the game, or open **HD texture pack** on the **Details** step. You can use a folder or a ZIP without a password. Keep the original PNG or DDS names. When you see **Applied** beside the pack, you’re done.
+For PlayStation 2 you need a [prepared PCEE2 core](docs/build-pcee2.md#use-the-local-build) for Windows x64 or Apple silicon. Choose the BIOS you copied from your console. To sharpen 3D graphics, try a higher **Internal Resolution** under **Game graphics**.
+
+Drop an HD texture pack with the game, or choose one under **HD texture pack** on the **Details** step. For PCSX2 packs, use a folder or a ZIP without a password and keep the original PNG or DDS names. You can also drop an Android pack for ARMSX2 (`.tar.zst`). We convert it automatically on export. If both versions are available, use the PCSX2 pack for the best image quality.
 
 To use settings from PCSX2, open **Menu → Advanced → Game settings**. Choose **Use my PCSX2 settings** to combine global preferences with settings for this edition. You can also choose a file or paste settings. Review the changes before applying them. Imported settings take priority over your earlier choices. Remove the import to get those choices back.
 

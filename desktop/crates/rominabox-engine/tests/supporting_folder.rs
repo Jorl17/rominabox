@@ -1,6 +1,8 @@
 //! Exercise the full export and inspect the shipped files without starting a player.
 mod export_fixture;
 mod support;
+#[path = "support/android_pack.rs"]
+mod android_pack;
 
 #[cfg(windows)]
 use export_fixture::windows_kit;

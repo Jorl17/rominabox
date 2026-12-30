@@ -7,6 +7,7 @@ repository = "https://github.com/Jorl17/rominabox"
 edition = "2021"
 
 [dependencies]
+astc2dds = { git = "https://github.com/Jorl17/astc2dds", rev = "d2ad3d61d4fca4d712045ad703b9f747aedafcdd" }
 chd = "0.3"
 crc32fast = "1.5"
 datary = "0.3"
@@ -30,6 +31,7 @@ sha1 = "0.11"
 sha2 = "0.10"
 ureq = "2.12"
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
+zstd = { version = "0.13", default-features = false }
 icns = { version = "0.4", default-features = false, features = ["pngio"] }
 # For writing a Windows game's icon and version into its programs. BSD-2-Clause.
 editpe = { version = "0.2.4", default-features = false, features = ["std"] }
@@ -61,5 +63,6 @@ cc = "1.2"
 tauri-winres = "0.3"
 
 [dev-dependencies]
+tar = { version = "0.4", default-features = false }
 libc = "0.2.189"
 rominabox-scratch = { path = "../rominabox-scratch" }

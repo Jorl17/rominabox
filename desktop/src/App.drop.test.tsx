@@ -191,6 +191,40 @@ describe("a file dropped on the window", () => {
       );
     };
 
+    it("marks an Android pack for conversion and clears the warning for a desktop pack", async () => {
+      const mobile = join(root, "Android.tar.zst");
+      // One synthetic 4×4 KTX texture in a zstd-compressed tar.
+      writeFileSync(
+        mobile,
+        Buffer.from(
+          "KLUv/QRYpQQAwoYZJZArwwF4ZmZGf9pM4vNZ7Sa84Ngib4rmCi1CiGSghKWNURURIim/9+91OJuf8P/QFwR/yTxQAPBEhmigaaUGY4Ehv5ijVCjNkupUkqwqBUlucQ9E25LkwXIwamqC4iQt0iwGmbQrEgCoBXCDcwcbYAFwd4cR5AWsDQAKEEwAgAxOuB8kDzXCz2IAHCuXCaDgCVNl71E=",
+          "base64",
+        ),
+      );
+      try {
+        await drop(mobile);
+        await drop(game);
+        expect(applied()).toBe("Applied · Android.tar.zst");
+        const warning = () =>
+          container.querySelector<HTMLButtonElement>(
+            'button[aria-label="Texture pack conversion"]',
+          );
+        expect(warning()).not.toBeNull();
+        await act(async () => warning()!.focus());
+        expect(document.querySelector("[role=tooltip]")?.textContent).toContain(
+          "DDS or PNG",
+        );
+        expect(
+          container.querySelector<HTMLDetailsElement>(".texture-pack")?.open,
+        ).toBe(false);
+        await drop(pack);
+        expectApplied();
+        expect(warning()).toBeNull();
+      } finally {
+        unlinkSync(mobile);
+      }
+    });
+
     it.each(["pack", "game"])(
       "keeps the patch with the game when the %s comes first",
       async (first) => {
@@ -263,6 +297,29 @@ describe("a file dropped on the window", () => {
       expect(shell.files).toEqual([]);
       await drop(pack);
       expectApplied();
+    });
+
+    it("refuses an unrelated Android archive without losing the game or pack", async () => {
+      const archive = join(root, "Photos.tar.zst");
+      writeFileSync(archive, "unrelated");
+      try {
+        await drop(archive);
+        expect(shell.identified).toEqual([]);
+        expect(container.querySelector(".error")?.textContent).toContain(
+          "HD textures",
+        );
+        await drop(game, pack);
+        expectApplied();
+        await drop(archive);
+        expect(container.querySelector(".error")?.textContent).toContain(
+          "HD textures",
+        );
+        expect(applied()).toBe("Applied · SLUS-25012");
+        expect(shell.identified).toEqual([game]);
+        expect(shell.files).toEqual([]);
+      } finally {
+        unlinkSync(archive);
+      }
     });
 
     it("applies the pack from Add files and keeps the other files", async () => {
