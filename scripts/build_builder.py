@@ -92,7 +92,7 @@ def thin_preview(app: Path, processors: list[Architecture]) -> None:
     renderer in the kit is universal. The player and launcher in the kit
     stay universal for the games."""
     renderer = app / "Contents/Resources/preview/rml-preview"
-    if len(processors) == 1:
+    if len(processors) == 1 and processors_of(renderer) != [processors[0].value]:
         subprocess.run(["lipo", "-thin", processors[0].value, "-output", str(renderer), str(renderer)], check=True)
 
 
@@ -101,8 +101,10 @@ def macos_finish(built: Path, processors: list[Architecture] | None = None) -> P
     app = bundle_folder(built, processors) / "bundle/macos" / f"{PRODUCT}.app"
     if not app.is_dir():
         raise SystemExit(f"missing builder bundle: {app}")
-    if processors:
-        thin_preview(app, processors)
+    if not processors:
+        cli = app / "Contents/Resources/bin" / CLI_NAME
+        processors = [Architecture(name) for name in processors_of(cli)]
+    thin_preview(app, processors)
     sign_app(app)
     return app
 
