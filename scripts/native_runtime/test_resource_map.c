@@ -70,6 +70,18 @@ int main(int argc, char **argv) {
     JOIN(other, data, "saves/User/Load/Textures");
     CHECK(!rib_resource_begin(data, "User/Load/Textures", &owner));
     CHECK(!rib_resource_attach(data, "User/Load/Textures", moved, &owner) && has_sample(other));
+    CHECK(!rib_resource_clear(data, &owner) && !fs_exists(other));
+    /* A game played without a pack creates its own texture directory.
+     * Only the empty directory can give way to a pack on the next launch. */
+    CHECK(!fs_link_directory(other, another));
+    CHECK(rib_resource_attach(data, "User/Load/Textures", moved, &owner) < 0);
+    CHECK(!fs_unlink_directory(other, another));
+    CHECK(!fs_make_directory(other));
+    JOIN(image, other, "sample.png");
+    CHECK(!fs_write_file(image, "texture", 7));
+    CHECK(rib_resource_attach(data, "User/Load/Textures", moved, &owner) < 0 && has_sample(other));
+    CHECK(!fs_remove(image) && fs_is_directory(other));
+    CHECK(!rib_resource_attach(data, "User/Load/Textures", moved, &owner) && has_sample(other));
     fs_lock_release(&owner);
     CHECK(!rib_resource_begin(data, selected, &owner) && !fs_exists(other) && has_sample(relocated));
     CHECK(!fs_make_directory(link));
