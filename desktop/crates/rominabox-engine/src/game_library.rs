@@ -214,6 +214,9 @@ impl Library {
             return None;
         }
         let data = self.data_dir(identity);
+        if !crate::files::managed_directory(&self.root, &data) {
+            return None;
+        }
         let game = game_data::read_manifest(&data).filter(|game| game.identity == identity)?;
         let icon = Some(data.join(game_file!(Icon))).filter(|icon| icon.is_file());
         let app = Path::new(&game.app);
@@ -445,7 +448,7 @@ fn remove_folder(path: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+    if !metadata.is_dir() || crate::files::linked(&metadata) {
         return Err(io::Error::other("it is not a folder"));
     }
     match fs::remove_dir_all(path) {

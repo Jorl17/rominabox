@@ -1,8 +1,32 @@
-//! File operations that Windows refuses for a moment while another program
-//! has the file open.
+//! Portable file operations and checks for managed folders.
 
 use std::io;
 use std::path::Path;
+
+/// Check metadata obtained without following links. Windows junctions
+/// and other reparse points can appear to be ordinary directories.
+pub(crate) fn linked(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(unix)]
+    metadata.is_symlink()
+}
+
+/// Walk down from a trusted root so a redirected ancestor cannot make
+/// another game's data appear to belong to this one.
+pub(crate) fn managed_directory(root: &Path, path: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(root) else { return false };
+    let mut current = root.to_owned();
+    relative.components().all(|part| {
+        let std::path::Component::Normal(name) = part else { return false };
+        current.push(name);
+        std::fs::symlink_metadata(&current).is_ok_and(|info| info.is_dir() && !linked(&info))
+    })
+}
 
 /// Rename `from` to `to`. On Windows a virus scanner keeps a file that it
 /// reads open for a moment, and until it closes the file, Windows refuses to
