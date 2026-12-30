@@ -537,6 +537,40 @@ fn export_an_n64_game_with_framebuffer_effects_turned_off() {
 }
 
 #[test]
+fn recognize_and_place_a_gamecube_bios_in_dolphins_system_folder() {
+    let root = workspace();
+    let mut request = export_request(&root);
+    request.game.system = "gamecube".into();
+    request.game.rom = root.join("Disc.gcm");
+    let mut disc = [0; 64];
+    disc[..6].copy_from_slice(b"GAME01");
+    disc[28..32].copy_from_slice(&[0xC2, 0x33, 0x9F, 0x3D]);
+    fs::write(&request.game.rom, disc).unwrap();
+    fs::write(
+        request.runtime_kit.join("cores/dolphin_libretro.dylib"),
+        b"core",
+    )
+    .unwrap();
+    fs::write(request.runtime_kit.join("licenses/dolphin.txt"), "Dolphin").unwrap();
+
+    let bios = root.join("renamed.rom");
+    let mut bytes = vec![0; 2 << 20];
+    let version = b"(C) 1999-2001 Nintendo.  All rights reserved.(C) 1999 ArtX Inc.  All rights reserved.PAL  Revision 1.0";
+    bytes[..version.len()].copy_from_slice(version);
+    fs::write(&bios, &bytes).unwrap();
+    let drop = rominabox_engine::content::split_drop(&[bios.clone(), request.game.rom.clone()]).unwrap();
+    assert_eq!(drop.firmware, [bios]);
+    assert!(drop.added.is_empty());
+    request.game.firmware = drop.firmware;
+    let result = rominabox_engine::packaging::export_game(&request, &AtomicBool::new(false), |_| {}).unwrap();
+    let resources = result.app_path.join("Contents/Resources");
+    let path = "firmware/dolphin-emu/Sys/GC/EUR/IPL.bin";
+    assert_eq!(fs::read(resources.join(path)).unwrap(), bytes);
+    let recipe = fs::read_to_string(resources.join("Recipe/recipe.json")).unwrap();
+    assert!(recipe.contains(path));
+}
+
+#[test]
 fn use_a_core_profile_and_hide_driver_messages_in_a_mac_gamecube_export() {
     let root = workspace();
     let mut request = export_request(&root);

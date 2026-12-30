@@ -422,7 +422,7 @@ fn separate_the_pack_before_lookup_in_either_order_or_on_its_own() {
     let waiting = split_drop(std::slice::from_ref(&pack)).unwrap();
     assert_eq!(
         serde_json::to_value(waiting).unwrap(),
-        serde_json::json!({"rom":null, "texturePack":pack, "added":[]})
+        serde_json::json!({"rom":null, "texturePack":pack, "firmware":[], "added":[]})
     );
     for paths in [
         vec![game.clone(), pack.clone(), patch.clone(), manual.clone()],

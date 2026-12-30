@@ -17,6 +17,23 @@ import {
 } from "./App.testing";
 
 describe("App workflow", () => {
+  it("lets a PS2 game continue and explains the default BIOS on request", async () => {
+    await openDetails("disc.iso");
+    await chooseConsole("ps2");
+    await waitForText("PlayStation 2 BIOS file is recommended");
+    expect(container.textContent).toContain(
+      "Provide a real PS2 BIOS file for increased compatibility.",
+    );
+    expect(container.querySelector(".firmware-required")).toBeNull();
+    expect(button("Next").disabled).toBe(false);
+    expect(document.body.textContent).not.toContain("OpenPS2BIOS");
+    const help = container.querySelector(".firmware-picker .help-button");
+    act(() => (help as HTMLButtonElement).focus());
+    expect(document.body.textContent).toContain("OpenPS2BIOS");
+    await click(button("Next"));
+    expect(progressButton("Export", container).disabled).toBe(false);
+  });
+
   it("omits firmware authoring for a console with no firmware requirement", async () => {
     await openDetails();
     expect(container.textContent).not.toContain("Add BIOS files");

@@ -369,3 +369,144 @@ fn one_verified_download_supplies_the_windows_game_and_the_next_export() {
     assert_eq!(transport.0.get(), 2);
     assert!(fs::read(resources.join("Legal/Licenses/pcee2.txt")).unwrap() == fs::read(notice).unwrap());
 }
+
+mod bios {
+    use super::*;
+    use rominabox_engine::cores::{Response, Transport, Version};
+    use rominabox_engine::packaging::export_game_fetching;
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+    use std::cell::Cell;
+
+    struct Releases {
+        image: Vec<u8>,
+        calls: Cell<usize>,
+        corrupt: bool,
+    }
+
+    impl Transport for Releases {
+        fn head(&self, url: &str) -> Result<Version, ()> {
+            panic!("unexpected HEAD {url}")
+        }
+
+        fn get(&self, url: &str) -> Result<Response, ()> {
+            self.calls.set(self.calls.get() + 1);
+            let body = if url
+                .starts_with("https://api.github.com/repos/TamaribaEmu/OpenPS2BIOS/releases?")
+            {
+                let release = |v: &str, file: &str, prerelease: bool| {
+                    json!({
+                        "tag_name":format!("v{v}"), "draft":false, "prerelease":prerelease,
+                        "assets":[{"name":file,"size":self.image.len(),"state":"uploaded",
+                        "digest":format!("sha256:{:x}", Sha256::digest(&self.image))}]
+                    })
+                };
+                serde_json::to_vec(&json!([
+                    release("4.0", "OpenPS2BIOS-4.0.bin", true),
+                    release("3.1", "OpenPS2BIOS-3.1.bin.sha256", false),
+                    release("3.0", "other.bin", false),
+                    release("2.0", "OpenPS2BIOS-2.0.bin", false),
+                    release("1.0", "OpenPS2BIOS-1.0.bin", false)
+                ]))
+                .unwrap()
+            } else {
+                assert_eq!(url,"https://github.com/TamaribaEmu/OpenPS2BIOS/releases/download/v2.0/OpenPS2BIOS-2.0.bin");
+                let mut bytes = self.image.clone();
+                if self.corrupt {
+                    bytes[1024] ^= 1;
+                }
+                bytes
+            };
+            Ok(Response {
+                body,
+                version: Version::default(),
+            })
+        }
+    }
+
+    #[test]
+    fn prevent_a_dropped_bios_from_shipping_with_the_wrong_console() {
+        use rominabox_engine::systems::{assess_firmware, find};
+        let root = workspace();
+        let ps2 = disc_game(&root);
+        let wrong = assess_firmware(find("n64").unwrap(), &ps2.game.firmware);
+        assert!(!wrong.can_continue);
+        assert!(wrong.refusal().contains("My console.bin"));
+        let gamecube = find("gamecube").unwrap();
+        assert!(assess_firmware(gamecube, &[]).can_continue);
+        let first = root.join("first.rom");
+        let other = root.join("other.rom");
+        let mut bytes = vec![0; 2 << 20];
+        let header = b"(C) 1999-2001 Nintendo.  All rights reserved.(C) 1999 ArtX Inc.  All rights reserved.";
+        bytes[..header.len()].copy_from_slice(header);
+        fs::write(&first, &bytes).unwrap();
+        fs::write(&other, &bytes).unwrap();
+        assert!(!assess_firmware(gamecube, &[first, other]).can_continue);
+    }
+
+    #[test]
+    fn separate_a_renamed_bios_from_a_game_and_keep_an_ordinary_bin() {
+        use rominabox_engine::{builder::complete_game, content::split_drop};
+        let root = workspace();
+        let request = disc_game(&root);
+        let bios = &request.game.firmware[0];
+        let disc = &request.game.rom;
+        let ordinary = root.join("Game.bin");
+        fs::write(&ordinary, vec![0; 4194304]).unwrap();
+        let drop = split_drop(&[ordinary.clone()]).unwrap();
+        assert_eq!(drop.rom, Some(ordinary));
+        assert!(drop.firmware.is_empty());
+        let project = complete_game(json!({
+            "rom":bios, "files":{"added":[disc,bios]}, "system":"ps2", "title":"Test", "online":false
+        }).as_object().unwrap().clone()).unwrap().request;
+        assert_eq!(&project.rom, disc);
+        assert!(project.files.added.is_empty());
+        assert_eq!(project.firmware, [bios.clone()]);
+        let named = root.join("SCPH5501.BIN");
+        fs::write(&named, b"example").unwrap();
+        let drop = split_drop(&[named.clone(), disc.clone()]).unwrap();
+        assert_eq!(drop.firmware, [named]);
+        assert_eq!(drop.rom.as_ref(), Some(disc));
+    }
+
+    #[test]
+    fn only_a_game_without_firmware_downloads_the_latest_release_with_a_bios() {
+        let root = workspace();
+        let mut request = disc_game(&root);
+        let mut server = Releases {
+            image: fs::read(&request.game.firmware[0]).unwrap(),
+            calls: Cell::new(0),
+            corrupt: false,
+        };
+        let cancel = AtomicBool::new(false);
+        export_game_fetching(&request, &cancel, |_| {}, &server).unwrap();
+        request.replace = true;
+        request.game.firmware.clear();
+        assert_eq!(server.calls.get(), 0);
+        let made = export_game_fetching(&request, &cancel, |_| {}, &server).unwrap();
+        assert_eq!(server.calls.get(), 2);
+        let dest = root.join("automatic");
+        unpack(&made.app_path, &dest);
+        let res = dest.join("Resources");
+        let name = "pcsx2/bios/OpenPS2BIOS-2.0.bin";
+        assert_eq!(
+            fs::read(res.join("firmware").join(name)).unwrap(),
+            server.image
+        );
+        let read = |file: &str| {
+            serde_json::from_slice::<serde_json::Value>(&fs::read(res.join(file)).unwrap()).unwrap()
+        };
+        assert_eq!(read("game.json")["firmware"], json!([name]));
+        assert_eq!(read("Recipe/recipe.json")["game"]["firmware"], json!([]));
+        assert!(
+            fs::read_to_string(res.join("Legal/Licenses/data/openps2bios.txt"))
+                .unwrap()
+                .contains("MIT License")
+        );
+        server.corrupt = true;
+        let err = export_game_fetching(&request, &cancel, |_| {}, &server).unwrap_err();
+        assert!(err.message.contains("verified"), "{err:?}");
+        assert_eq!(server.calls.get(), 4);
+        assert!(made.app_path.exists());
+    }
+}

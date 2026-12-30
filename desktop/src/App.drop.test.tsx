@@ -174,6 +174,26 @@ describe("a file dropped on the window", () => {
       rmdirSync(root);
     });
 
+    it("returns from Installed games with the pending texture pack intact", async () => {
+      await drop(pack);
+      const open = container.querySelector<HTMLButtonElement>(
+        ".opening-heading button",
+      )!;
+      expect(open.textContent).toBe("View installed games");
+      open.focus();
+      await click("View installed games");
+      const back = container.querySelector<HTMLButtonElement>(
+        '.game-data [aria-label="Back to builder"]',
+      )!;
+      expect(back).not.toBeNull();
+      await act(async () => back.click());
+      expect(document.activeElement).toBe(open);
+      expect(container.querySelector(".game-data")).toBeNull();
+      expect(container.textContent).toContain("HD texture pack · SLUS-25012");
+      await drop(game);
+      expectApplied();
+    });
+
     it("accepts a game and patch together on the game drop zone", async () => {
       await drop(game, patch);
       expect(shell.identified).toEqual([game]);
@@ -190,6 +210,44 @@ describe("a file dropped on the window", () => {
         "SLUS-25012",
       );
     };
+
+    it.each(["together", "before", "after"])(
+      "recognizes a renamed PS2 BIOS dropped %s with the disc and pack",
+      async (order) => {
+        const bios = join(root, "Personal.rom");
+        const image = Buffer.alloc(4194304);
+        image.write("RESET", 256);
+        image[268] = 16;
+        image.write("ROMVER", 272);
+        image[284] = 14;
+        image.write("0100AC20000101", 16);
+        writeFileSync(bios, image);
+        try {
+          if (order === "before") {
+            await drop(bios);
+            expect(shell.identified).toEqual([]);
+            expect(container.textContent).toContain("BIOS · Personal.rom");
+          }
+          if (order === "together") await drop(bios, pack, game, patch);
+          else await drop(game, pack, patch);
+          if (order === "after") await drop(bios);
+          expect(shell.identified).toEqual([game]);
+          expect(shell.files).toEqual([patch]);
+          expectApplied();
+          expect(
+            container.querySelector(".firmware-picker")?.textContent,
+          ).toContain("Personal.rom");
+          expect(container.textContent).toContain(
+            "PlayStation 2 has the BIOS it needs.",
+          );
+          expect(container.textContent).not.toContain(
+            "BIOS file is recommended",
+          );
+        } finally {
+          unlinkSync(bios);
+        }
+      },
+    );
 
     it("marks an Android pack for conversion and clears the warning for a desktop pack", async () => {
       const mobile = join(root, "Android.tar.zst");
