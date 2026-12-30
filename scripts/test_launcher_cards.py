@@ -50,4 +50,3 @@ def verify(folder: Path) -> None:
             raise AssertionError("Expected a visible change confined to the button row")
     if focus.width <= question.width or move.width <= unpack.width:
         raise AssertionError("Check the DPI and the room for the Cancel button")
-
