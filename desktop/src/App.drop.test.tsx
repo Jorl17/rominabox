@@ -252,6 +252,19 @@ describe("a file dropped on the window", () => {
       expect(section.querySelector("details")).toBeNull();
     });
 
+    it("explains an unrecognized drop on Details and keeps the applied pack", async () => {
+      await drop(game, pack);
+      expectApplied();
+      await drop(patch);
+      expect(container.querySelector(".error")?.textContent).toContain(
+        "Add files",
+      );
+      expect(applied()).toBe("Applied · SLUS-25012");
+      expect(shell.files).toEqual([]);
+      await drop(pack);
+      expectApplied();
+    });
+
     it("applies the pack from Add files and keeps the other files", async () => {
       await drop(game);
       shell.pick = [patch, pack];

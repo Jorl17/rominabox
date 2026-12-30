@@ -446,6 +446,42 @@ fn recognise_unpacked_images_and_wrapped_archives_without_claiming_game_folders(
 }
 
 #[test]
+fn refuse_damaged_packs_before_game_lookup_or_adding_other_files() {
+    use rominabox_engine::content::split_drop;
+    let root = Scratch::dir("texture-drop");
+    let game = game(&root);
+    let zip = root.join("Broken.zip");
+    let mobile = root.join("Other.tar.zst");
+    let folder = root.join("HD");
+    let image = "replacements/aabbccdd-00001111.png";
+    archive(&zip, &[(image, b"broken")]);
+    fs::create_dir_all(folder.join("replacements")).unwrap();
+    fs::write(folder.join(image), b"broken").unwrap();
+    fs::write(&mobile, b"unrelated file").unwrap();
+    for path in [zip, folder, mobile] {
+        for paths in [
+            vec![path.clone()],
+            vec![game.clone(), path.clone()],
+            vec![path.clone(), game.clone()],
+        ] {
+            let message = split_drop(&paths).unwrap_err();
+            assert!(message.contains("texture"), "{message}");
+        }
+    }
+}
+
+#[test]
+fn a_zipped_game_with_extra_images_is_still_a_game() {
+    use rominabox_engine::content::split_drop;
+    let root = Scratch::dir("texture-drop");
+    let zip = root.join("Game.zip");
+    archive(&zip, &[("Game.nes", b"NES"), ("aabbccdd-00001111.png", &png())]);
+    let drop = split_drop(std::slice::from_ref(&zip)).unwrap();
+    assert_eq!(drop.rom, Some(zip));
+    assert!(drop.texture_pack.is_none());
+}
+
+#[test]
 fn ordinary_archives_and_inactive_texture_formats_remain_other_files() {
     use rominabox_engine::content::split_drop;
     let root = Scratch::dir("texture-drop");
