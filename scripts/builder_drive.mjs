@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { python } from "./python.mjs";
 import { chromeLaunch } from "./chrome.mjs";
-
+import { checkPackOrder } from "./builder_pack_order.mjs";
 const require = createRequire(new URL("../desktop/package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 
@@ -1053,7 +1053,7 @@ async function main() {
       waitUntil: "networkidle",
     });
     await page.getByRole("heading", { name: "Choose a game" }).waitFor();
-
+    if (checking) await checkPackOrder(page, dropRom, SHOTS);
     if (!(await checkWhatTravels(page, checking ? null : out))) {
       code = 1;
       return;
