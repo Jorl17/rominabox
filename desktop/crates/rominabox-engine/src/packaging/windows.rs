@@ -243,6 +243,25 @@ mod tests {
     use rominabox_scratch::Scratch;
 
     #[test]
+    fn flycast_imports_are_available_on_windows() {
+        let root = Scratch::dir("rominabox-flycast-imports");
+        let core = root.join("flycast_libretro.dll");
+        let image = crate::portable_executable::image_importing(&[
+            "ADVAPI32.dll",
+            "bcrypt.dll",
+            "D3DCOMPILER_47.dll",
+            "IPHLPAPI.DLL",
+            "KERNEL32.dll",
+            "msvcrt.dll",
+            "MSWSOCK.dll",
+            "WININET.dll",
+            "WS2_32.dll",
+        ]);
+        std::fs::write(&core, image).unwrap();
+        super::check_core(&core).unwrap();
+    }
+
+    #[test]
     fn a_disc_with_compressible_samples_can_still_need_a_folder() {
         let root = Scratch::dir("rominabox-pack-miss");
         let app = root.join("Game");
