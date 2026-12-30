@@ -345,6 +345,83 @@ fn installed_game(library: &Library, identity: &str, title: &str, app: &Path) ->
     game
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn game_data_operations_refuse_a_redirected_games_folder() {
+    let root = Scratch::dir("rominabox-redirected-games");
+    let library = Library::at(root.join("games"), Layout::Macos);
+    let game = installed_game(&library, "aaaaaaaaaaaaaaaaaaaaaaaa", "Example", &root.join("missing"));
+    let data = library.data_dir(&game.identity);
+    let games = data.parent().unwrap();
+    let outside = root.join("other games");
+    fs::rename(games, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, games).unwrap();
+    let save = outside.join(&game.identity).join("saves/Example.srm");
+    assert!(library.reset(&game.identity).is_err());
+    assert!(library.export(None, &root.join("backup.zip")).is_err());
+    assert_eq!(fs::read(save).unwrap(), b"Example");
+}
+
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn game_data_operations_leave_linked_textures_outside_the_sandbox_alone() {
+    let root = Scratch::dir("rominabox-linked-textures");
+    let library = Library::at(root.join("games"), Layout::of_host().unwrap());
+    let game = installed_game(&library, "aaaaaaaaaaaaaaaaaaaaaaaa", "Example", &root.join("missing"));
+    let data = library.data_dir(&game.identity);
+    let textures = root.join("Game Data/textures");
+    fs::create_dir_all(&textures).unwrap();
+    let image = textures.join("texture.png");
+    fs::write(&image, b"outside").unwrap();
+    let parent = data.join("system/dc");
+    fs::create_dir_all(&parent).unwrap();
+    let mapping = parent.join("textures");
+    #[cfg(target_os = "macos")]
+    std::os::unix::fs::symlink(&textures, &mapping).unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let made = Command::new("cmd.exe")
+            .creation_flags(CREATE_NO_WINDOW)
+            .current_dir(&parent)
+            .args(["/d", "/c", "mklink", "/J", "textures"])
+            .arg(&textures)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    }
+    assert_eq!(fs::read(mapping.join("texture.png")).unwrap(), b"outside");
+    let backup = root.join("backup.zip");
+    library.export(None, &backup).unwrap();
+    let archive = zip::ZipArchive::new(fs::File::open(&backup).unwrap()).unwrap();
+    assert!(archive.file_names().any(|name| name.ends_with("Example.srm")));
+    assert!(!archive.file_names().any(|name| name.contains("texture")));
+    library.reset(&game.identity).unwrap();
+    assert!(!data.join("saves/Example.srm").exists());
+    assert_eq!(fs::read(&image).unwrap(), b"outside");
+    library.import(&backup, 0, &game.identity).unwrap();
+    assert!(data.join("saves/Example.srm").is_file());
+    assert_eq!(fs::read(&image).unwrap(), b"outside");
+    assert_eq!(fs::read(mapping.join("texture.png")).unwrap(), b"outside");
+    #[cfg(target_os = "macos")]
+    {
+        // A second mapping has gone stale after a move. Forgetting the
+        // game must remove both links without traversing the live one.
+        let stale = parent.join("stale");
+        std::os::unix::fs::symlink(root.join("previous location"), &stale).unwrap();
+        library.remove(&game.identity).unwrap();
+        assert!(!data.exists());
+        assert!(!stale.is_symlink());
+    }
+    // Removing a Windows sandbox also deletes its AppContainer registration.
+    // This fixture owns only the junction in the scratch directory.
+    #[cfg(windows)]
+    fs::remove_dir(&mapping).unwrap();
+    assert!(matches!(mapping.symlink_metadata(), Err(err) if err.kind() == std::io::ErrorKind::NotFound));
+    assert_eq!(fs::read(&image).unwrap(), b"outside");
+}
+
 /// In the Game data section and in the game-data commands we list the same
 /// games, read the same zip, check and import the same backup, import the
 /// same bulk backup and remove the same game, and give the same refusal.
