@@ -30,7 +30,8 @@ def check_resource_view(cc: str, flags: list[str]) -> None:
     from native_runtime import menu_harness
 
     retroarch = ROOT / "vendor/retroarch"
-    binary = OUTPUT / "test_resource_vfs"
+    binary = toolchain.executable(OUTPUT / "test_resource_vfs")
+    link = {"darwin": ["-Wl,-dead_strip"], "win32": ["-lshell32", "-lwinmm"]}[sys.platform]
     objects, _ = menu_harness.compile_objects(
         menu_harness.FILE_LAYER,
         menu_harness.Toolchain(cc, "c++", ("-I", str(menu_harness.LIBRETRO_INCLUDE)), ()),
@@ -38,7 +39,7 @@ def check_resource_view(cc: str, flags: list[str]) -> None:
     )
     subprocess.run([cc, "-std=gnu89", "-Wall", "-Wextra", "-Werror", "-DRARCH_INTERNAL", *flags,
                     str(retroarch / "rominabox_resource_vfs.c"), str(retroarch / "tests-other/test_resource_vfs.c"),
-                    *map(str, objects), "-Wl,-dead_strip", "-o", str(binary)], check=True)
+                    *map(str, objects), *link, "-o", str(binary)], check=True)
     with tempfile.TemporaryDirectory(prefix="rominabox-vfs-") as folder:
         root = Path(folder)
         view, source = root / "system/textures", root / "content/textures"
@@ -61,7 +62,7 @@ def main() -> int:
     includes = [LAUNCHER, LAUNCHER / platform, GAMEDATA, ROOT / "vendor/miniz", ROOT / "vendor/retroarch",
                 native_build.LIBRETRO_COMMON / "include"]
     flags = [flag for folder in includes for flag in ("-I", str(folder))]
-    if sys.platform == "darwin":
+    if sys.platform in ("darwin", "win32"):
         check_resource_view(cc, flags)
     mappings = toolchain.executable(OUTPUT / "test_resource_map")
     resources = [LAUNCHER / "resource_map.c", LAUNCHER / "portable_fs.c", LAUNCHER / platform / "portable_fs.c",
