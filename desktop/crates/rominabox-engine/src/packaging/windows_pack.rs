@@ -607,6 +607,41 @@ mod tests {
     use super::*;
     use rominabox_scratch::Scratch;
 
+    #[test]
+    fn reserve_five_percent_of_the_program_limit_for_unsampled_data() {
+        let cancel = AtomicBool::new(false);
+        let overhead = ProgramBudget::new(0).total;
+        let edge = PROGRAM_LIMIT - PROGRAM_LIMIT / 20 - overhead;
+        for (size, fits) in [(edge - 1, true), (edge, true), (edge + 1, false)] {
+            assert_eq!(ProgramBudget::new(size).fits(PROGRAM_LIMIT, &cancel).unwrap(), fits);
+        }
+    }
+
+    #[test]
+    fn the_limit_includes_the_last_byte_of_the_index() {
+        let root = Scratch::dir("rominabox-pack-boundary");
+        let app = root.join("Game");
+        fs::create_dir_all(app.join("Resources")).unwrap();
+        fs::write(app.join("Resources/game.json"), b"{}").unwrap();
+        let launcher = app.join("Game.exe");
+        fs::write(&launcher, b"MZ launcher").unwrap();
+        let output = root.join("Game.exe");
+        let cancel = AtomicBool::new(false);
+        let write = |limit| pack_with_limit(&app, &launcher, "game", &output, &cancel, limit).unwrap();
+        assert!(write(PROGRAM_LIMIT));
+        let size = fs::metadata(&output).unwrap().len();
+        for limit in [size - 1, size, size + 1] {
+            assert_eq!(write(limit), limit >= size);
+            assert!(fs::metadata(&output).unwrap().len() <= limit);
+            if limit >= size {
+                let dest = root.join(limit.to_string());
+                fs::create_dir(&dest).unwrap();
+                assert_eq!(unpack(&output, &dest).unwrap().runtime, "game");
+                assert_eq!(fs::read(dest.join("Resources/game.json")).unwrap(), b"{}");
+            }
+        }
+    }
+
     /// What we unpack from a packed game is what we packed: the launcher at
     /// its name, every other file at its path, and the runtime folder as we
     /// gave it, so that we can pack the folder again.

@@ -1,12 +1,18 @@
 """Exercise Windows supporting folders with synthetic exports and no GUI.
 
     uv run python scripts/test_supporting.py
+    uv run python scripts/test_supporting.py --binary PATH/TO/test-supporting.exe
+
+For a cross-build, copy the test program, this script, scratch.py and
+directory_links.py to one directory on Windows. The second command runs
+the same tests without installing a compiler or launching the player.
 
 On macOS with MinGW-w64 we only compile and link the Windows test program.
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import os
 import shutil
@@ -15,8 +21,6 @@ import sys
 import unittest
 from pathlib import Path
 
-import native_build as nb
-import test_launcher_cards as cards
 from directory_links import link_directory
 from scratch import scratch
 
@@ -26,6 +30,8 @@ HARNESS = Path(__file__).resolve().parent / "native_runtime/test_supporting.c"
 
 def build(folder: Path) -> Path:
     """Compile the launch and verification code with a console entry and no UI."""
+    import native_build as nb
+
     recipe = nb.recipe()
     launcher = recipe["launcher"][TARGET]
     windows = nb.LAUNCHER / "windows"
@@ -310,6 +316,18 @@ class SupportingFolders(unittest.TestCase):
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, help="run an existing console harness on Windows")
+    args, remaining = parser.parse_known_args()
+    if args.binary:
+        if sys.platform != "win32" or not args.binary.is_file():
+            parser.error("--binary needs the compiled test program on Windows")
+        SupportingFolders.binary = args.binary.resolve()
+        unittest.main(argv=[sys.argv[0], *remaining], verbosity=2)
+        return
+    import native_build as nb
+    import test_launcher_cards as cards
+
     if sys.platform == "darwin" and not shutil.which("x86_64-w64-mingw32-gcc"):
         print("Skipped Windows lifecycle build because MinGW-w64 is unavailable.")
         return

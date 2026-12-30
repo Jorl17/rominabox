@@ -161,20 +161,7 @@ impl Packager for WindowsPackager {
         name: &str,
         cancelled: &AtomicBool,
     ) -> Result<PathBuf, ExportError> {
-        let program = staging.join(name);
-        let runtime = super::launch_plan::runtime_folder(&self.identity);
-        let content = self.resources.join("content");
-        let budget = super::windows_pack::PROGRAM_LIMIT;
-        let embedded = self.preferences.layout == super::ContentLayout::Automatic
-            && super::windows_pack::fits(app, &self.launcher, budget, cancelled)?
-            && super::windows_pack::pack_with_limit(app, &self.launcher, &runtime, &program, cancelled, budget)?;
-        if !embedded {
-            self.supporting = Some(super::supporting::detach(
-                &content, &program, &self.identity, self.preferences.installation, cancelled,
-            )?);
-            super::windows_pack::pack(app, &self.launcher, &runtime, &program, cancelled)?;
-        }
-        Ok(program)
+        self.deliver_with_limit(app, staging, name, cancelled, super::windows_pack::PROGRAM_LIMIT)
     }
 
     fn runtime_bytes(&self) -> Result<u64, ExportError> {
@@ -221,5 +208,75 @@ pub(crate) fn check_core(core: &Path) -> Result<(), ExportError> {
                 spoken(&foreign)
             ),
         ))
+    }
+}
+
+impl WindowsPackager {
+    fn deliver_with_limit(
+        &mut self,
+        app: &Path,
+        staging: &Path,
+        name: &str,
+        cancelled: &AtomicBool,
+        budget: u64,
+    ) -> Result<PathBuf, ExportError> {
+        let program = staging.join(name);
+        let runtime = super::launch_plan::runtime_folder(&self.identity);
+        let content = self.resources.join("content");
+        let embedded = self.preferences.layout == super::ContentLayout::Automatic
+            && super::windows_pack::fits(app, &self.launcher, budget, cancelled)?
+            && super::windows_pack::pack_with_limit(app, &self.launcher, &runtime, &program, cancelled, budget)?;
+        if !embedded {
+            self.supporting = Some(super::supporting::detach(
+                &content, &program, &self.identity, self.preferences.installation, cancelled,
+            )?);
+            super::windows_pack::pack(app, &self.launcher, &runtime, &program, cancelled)?;
+        }
+        Ok(program)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::packaging::windows_pack;
+    use rominabox_scratch::Scratch;
+
+    #[test]
+    fn a_disc_with_compressible_samples_can_still_need_a_folder() {
+        let root = Scratch::dir("rominabox-pack-miss");
+        let app = root.join("Game");
+        let mut game = WindowsPackager {
+            identity: "a".repeat(super::super::launch_plan::IDENTITY_CHARS),
+            ..Default::default()
+        };
+        let content = game.lay_out(&app).unwrap().join("content");
+        fs::create_dir(&content).unwrap();
+        fs::write(&game.launcher, b"MZ launcher").unwrap();
+        // Sparse blank sectors at the sample points hide the incompressible data in between.
+        let mut disc = vec![0u8; 64 << 20];
+        let mut x = 1u32;
+        for word in disc.chunks_exact_mut(4) {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            word.copy_from_slice(&x.to_le_bytes());
+        }
+        let sample = 256 << 10;
+        for i in 0..17 {
+            let at = (disc.len() - sample) * i / 16;
+            disc[at..at + sample].fill(0);
+        }
+        fs::write(content.join("disc.iso"), &disc).unwrap();
+        let cancel = AtomicBool::new(false);
+        let limit = 42 << 20;
+        assert!(windows_pack::fits(&app, &game.launcher, limit, &cancel).unwrap());
+        let program = game.deliver_with_limit(&app, &root, "Game.exe", &cancel, limit).unwrap();
+        assert!(fs::metadata(&program).unwrap().len() < limit);
+        let index = windows_pack::content_index(&program).unwrap().unwrap();
+        assert!(index.contains("Game Data"));
+        assert!(index.contains("disc.iso"));
+        let saved = game.supporting_folder().unwrap().join("disc.iso");
+        assert!(fs::read(saved).unwrap() == disc);
     }
 }
