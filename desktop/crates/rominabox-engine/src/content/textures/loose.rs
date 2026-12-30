@@ -15,13 +15,50 @@ use crate::{
 
 pub(super) fn flycast(game: &Path, root: &Path) -> Result<TexturePack, String> {
     let product = dreamcast_product(game)?;
-    let base = Path::new(resource!(Flycast).directory).join(product);
-    inspect(
+    let base = Path::new(resource!(Flycast).directory).join(&product);
+    let pack = inspect(
         root,
         &base,
         flycast_filename,
         "No Dreamcast replacement textures found. Choose a folder with the original PNG or JPEG files.",
-    )
+    )?;
+    for file in &pack.files {
+        for folder in file
+            .source
+            .ancestors()
+            .skip(1)
+            .take_while(|p| p.starts_with(root))
+        {
+            let Some(name) = folder.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if dreamcast_id_folder(name) && !name.eq_ignore_ascii_case(&product) {
+                return Err(format!(
+                    "This folder has textures for {name}. Choose the textures for {product}."
+                ));
+            }
+        }
+    }
+    Ok(pack)
+}
+
+// Loose hash names carry no disc ID. Only interpret standard product folder
+// names as IDs so ordinary labels such as “HD” and “UI” remain usable.
+fn dreamcast_id_folder(name: &str) -> bool {
+    let Some((prefix, number)) = name.split_once('-') else {
+        return false;
+    };
+    if !matches!(
+        prefix.to_ascii_uppercase().as_str(),
+        "MK" | "T" | "HDR" | "GDR"
+    ) {
+        return false;
+    }
+    let digits = number.bytes().take_while(u8::is_ascii_digit).count();
+    let suffix = number[digits..].trim_start_matches('_');
+    (4..=6).contains(&digits)
+        && suffix.len() <= 2
+        && suffix.bytes().all(|b| b.is_ascii_alphabetic())
 }
 
 pub(super) fn glide_n64(game: &Path, root: &Path) -> Result<TexturePack, String> {
