@@ -89,12 +89,14 @@ pub(super) fn inspect(game: &Path, root: &Path) -> Result<TexturePack, String> {
         if texture_name(path).is_none() {
             return Ok(());
         }
+        // The game directory contains categories like GUI. Read the
+        // outermost ID first so such labels cannot override the game.
         let folder = path
             .ancestors()
             .skip(1)
             .take_while(|p| p.starts_with(root))
             .filter_map(|p| p.file_name()?.to_str())
-            .find(|name| {
+            .filter(|name| {
                 name.eq_ignore_ascii_case(&id)
                     || name.eq_ignore_ascii_case(region_free)
                     || (matches!(name.len(), 3 | 6)
@@ -102,7 +104,8 @@ pub(super) fn inspect(game: &Path, root: &Path) -> Result<TexturePack, String> {
                         && name
                             .bytes()
                             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
-            });
+            })
+            .last();
         let pack = if let Some(name) = folder {
             identified = true;
             if name.eq_ignore_ascii_case(&id) {
