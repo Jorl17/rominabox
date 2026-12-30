@@ -96,6 +96,8 @@ static const char untested_game_json[] =
    "\"Leaderboards\":[]}]}";
 static const char session_json[] =
    "{\"Success\":true,\"Unlocks\":[],\"HardcoreUnlocks\":[]}";
+static const char *active_game = game_json;
+static const char *active_session = session_json;
 static const char award_json[] =
    "{\"Success\":true,\"AchievementID\":123,\"Score\":0,"
    "\"SoftcoreScore\":5,\"AchievementsRemaining\":0}";
@@ -150,9 +152,9 @@ static void server(const rc_api_request_t *request,
       body = version_untested ? "{\"Success\":true,\"GameID\":1100000001}" :
             "{\"Success\":true,\"GameID\":1}";
    else if (strstr(post, "r=achievementsets"))
-      body = version_untested ? untested_game_json : game_json;
+      body = version_untested ? untested_game_json : active_game;
    else if (strstr(post, "r=startsession"))
-      body = session_json;
+      body = active_session;
    else if (strstr(post, "r=awardachievement"))
    {
       unsigned generation = rib_achievements_award_request_started();
@@ -557,6 +559,61 @@ static void untested_version(const struct retro_game_info *info)
    test_unsetenv("ROMINABOX_GAME_IDENTITY");
 }
 
+/* The set order deliberately differs from both id and title order. */
+static void check_set_order(rib_achievement_state_t middle)
+{
+   rib_achievement_row_t row;
+   assert(snapshot().count == 3);
+   assert(rib_achievements_get_row(0, &row));
+   assert(row.id == 321 && row.state == RIB_ACHIEVEMENT_LOCKED);
+   assert(rib_achievements_get_row(1, &row));
+   assert(row.id == 123 && row.state == middle);
+   assert(rib_achievements_get_row(2, &row));
+   assert(row.id == 456 && row.state == RIB_ACHIEVEMENT_LOCKED);
+}
+
+static void stable_achievement_order(const struct retro_game_info *info)
+{
+   char folder[512];
+   test_temporary_folder(folder, sizeof folder, "rib-achievement-order-");
+   active_game =
+      "{\"Success\":true,\"GameId\":1,\"Title\":\"Fixture Game\","
+      "\"ConsoleId\":1,\"ImageIconUrl\":\"/Images/1.png\","
+      "\"Sets\":[{\"AchievementSetId\":1,\"GameId\":1,\"Title\":\"Fixture Game\","
+      "\"Type\":\"core\",\"ImageIconUrl\":\"/Images/1.png\",\"Achievements\":["
+      "{\"ID\":321,\"Title\":\"West\",\"Description\":\"Reach two\",\"Flags\":3,"
+      "\"Points\":5,\"MemAddr\":\"0xH0000=2\",\"Author\":\"Fixture\","
+      "\"BadgeName\":\"321\",\"Created\":1,\"Modified\":1},"
+      "{\"ID\":123,\"Title\":\"East\",\"Description\":\"Reach one\",\"Flags\":3,"
+      "\"Points\":5,\"MemAddr\":\"0xH0000=1\",\"Author\":\"Fixture\","
+      "\"BadgeName\":\"123\",\"Created\":1,\"Modified\":1},"
+      "{\"ID\":456,\"Title\":\"North\",\"Description\":\"Reach three\",\"Flags\":3,"
+      "\"Points\":5,\"MemAddr\":\"0xH0000=3\",\"Author\":\"Fixture\","
+      "\"BadgeName\":\"456\",\"Created\":1,\"Modified\":1}],\"Leaderboards\":[]}]}";
+   memory_byte = 0;
+   play(folder, GAME_A, info);
+   assert(rib_achievements_sign_in("Fixture", "fixture-password"));
+   ready();
+   rc_client_do_frame(locals.client);
+   check_set_order(RIB_ACHIEVEMENT_LOCKED);
+   memory_byte = 1;
+   rc_client_do_frame(locals.client);
+   assert(rib_achievements_has_unlocks());
+   check_set_order(RIB_ACHIEVEMENT_UNLOCKED);
+   unload();
+
+   active_session = "{\"Success\":true,\"Unlocks\":[{\"ID\":123,\"When\":100}],\"HardcoreUnlocks\":[]}";
+   play(folder, GAME_A, info);
+   ready();
+   check_set_order(RIB_ACHIEVEMENT_UNLOCKED);
+   rib_achievements_sign_out();
+   unload();
+   active_session = session_json;
+   active_game = game_json;
+   test_unsetenv("ROMINABOX_GAME_IDENTITY");
+   assert(rmdir(folder) == 0);
+}
+
 int main(void)
 {
    char directory[512];
@@ -864,6 +921,7 @@ int main(void)
    locals.client = NULL;
    shared_accounts(&info, directory, second_directory);
    untested_version(&info);
+   stable_achievement_order(&info);
    test_setenv("ROMINABOX_DATA_DIR", directory);
    {
       char badge_path[512];
