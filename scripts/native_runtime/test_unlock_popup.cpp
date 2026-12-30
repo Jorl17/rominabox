@@ -136,9 +136,21 @@ int main(int argc, char **argv) {
    check(popup && !rib::hidden(popup) && popup->IsClassSet("leaving") && !popup->IsClassSet("showing"),
          "When its time is up, the popup is leaving and still drawn");
    check(overlays.drawing(), "We draw over the game while the popup leaves");
+   pending_unlock = {};
+   pending_unlock.id = 125;
+   pending_unlock.points = 25;
+   std::snprintf(pending_unlock.title, sizeof(pending_unlock.title), "NEXT");
+   achievements.update();
+   auto *title = document.root()->GetElementById("unlock-title");
+   auto *detail = document.root()->GetElementById("unlock-detail");
+   check(title && title->GetInnerRML() == "FIFTH STEP", "A queued unlock waits for the previous one to leave");
    host_time_us += 300 * 1000;
    overlays.update(false); document.settle();
    check(popup && rib::hidden(popup) && !popup->IsClassSet("leaving"), "Once it has left, the popup is hidden");
+   achievements.update(); document.settle();
+   check(popup && !rib::hidden(popup) && title && title->GetInnerRML() == "NEXT" &&
+         detail && detail->GetInnerRML() == "25 points" && badge && rib::hidden(badge),
+         "The first frame of the next unlock has its own title, points and badge state");
 
    achievements.context_lost();
    document.shutdown();

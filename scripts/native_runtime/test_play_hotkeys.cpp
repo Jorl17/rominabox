@@ -266,6 +266,23 @@ void fullscreen_acts_in_play_and_in_the_menu(void *menu)
    open_menu(menu, false);
 }
 
+void restart_dismisses_slot_feedback(void *menu)
+{
+   press(menu, "f7");
+   press(menu, "f6");
+   check(notice().find("SLOT") != std::string::npos, "there is a slot notice before restart");
+   open_menu(menu, true);
+   const int before = host.restarts;
+   for (const char *id : {"restart", "restart-confirm"})
+   {
+      check(view.document.click_element(id), std::string("click ") + id);
+      frame(menu);
+   }
+   check(host.restarts == before + 1, "the game restarted");
+   open_menu(menu, false);
+   expect_notice("<no notice>", "a previous slot notice does not return over the restarted game");
+}
+
 /* The next launch starts on the slot chosen last, and QUICK SAVE saves to
  * it, as before the game was closed. */
 void the_next_launch_keeps_the_chosen_slot(void *menu)
@@ -356,6 +373,7 @@ int main(int argc, char **argv)
    nothing_acts_while_the_menu_is_open(menu);
    the_menu_shows_the_chosen_slot(menu);
    fullscreen_acts_in_play_and_in_the_menu(menu);
+   restart_dismisses_slot_feedback(menu);
    the_game_waiting_in_the_background_is_drawn_over(menu);
    an_achievement_earned_while_playing_is_drawn_over(menu);
    rib_menu_destroy(menu);
