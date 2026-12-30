@@ -135,3 +135,68 @@ fn a_windows_game_built_again_with_a_newer_engine_has_the_kits_new_files() {
     assert!(library.games().iter().any(|game| game.game.identity == identity && game.app_present));
     assert_eq!(fs::read_to_string(library.data_dir(&identity).join("saves/sonic.srm")).unwrap(), "rings");
 }
+
+#[test]
+fn updating_and_removing_a_game_respects_its_installed_or_portable_files() {
+    use rominabox_engine::packaging::ContentLayout;
+
+    for installed in [false, true] {
+        let root = workspace();
+        let mut request = export_request_from(&root, windows_kit(&root));
+        request.game.target = ExportTarget::Windows;
+        request.game.windows_content.layout = ContentLayout::Folder;
+        request.identity = Some("17d4fb2036f9918053e6e2ab".into());
+        let made = rominabox_engine::packaging::export_game(&request, &AtomicBool::new(false), |_| {}).unwrap();
+        let app = &made.app_path;
+        let nearby = request.output_dir.join(made.supporting_folder.unwrap());
+        let marker = fs::read_to_string(nearby.join(".rominabox")).unwrap();
+        let parts: Vec<_> = marker.split('\t').collect();
+        let identity = parts[1];
+        let local = root.join("local");
+        let library = Library::at(local.clone(), Layout::Windows);
+        install(&library, app, identity, "rings");
+        let settings = library.data_dir(identity).join("volume.cfg");
+        fs::write(&settings, "0.5").unwrap();
+        let parent = local.join("ROM-in-a-Box/Content").join(identity);
+        fs::create_dir_all(&parent).unwrap();
+        let choice = parent.join(format!("{}.choice", parts[2]));
+        let foreign = parent.join("other-revision");
+        fs::write(&foreign, "keep").unwrap();
+        let data = if installed {
+            let folder = parent.join(parts[2]);
+            fs::rename(&nearby, &folder).unwrap();
+            folder
+        } else {
+            fs::write(&choice, "declined").unwrap();
+            nearby
+        };
+        let before = files(&data);
+        let original = fs::read(app).unwrap();
+        let file = data.join("sonic.bin");
+        fs::rename(&file, data.join("missing")).unwrap();
+        assert!(library.update_engine(identity, &request.runtime_kit).is_err());
+        assert_eq!(fs::read(app).unwrap(), original);
+        fs::rename(data.join("missing"), &file).unwrap();
+        library.update_engine(identity, &request.runtime_kit).unwrap();
+        assert_eq!(files(&data), before);
+        assert_eq!(fs::read_to_string(settings).unwrap(), "0.5");
+        assert_eq!(fs::read_to_string(library.data_dir(identity).join("saves/sonic.srm")).unwrap(), "rings");
+        if installed {
+            fs::write(data.join("extra"), "unrelated").unwrap();
+            assert!(library.uninstall(identity).is_err());
+            assert!(app.is_file());
+            assert_eq!(fs::read_to_string(data.join("extra")).unwrap(), "unrelated");
+            fs::remove_file(data.join("extra")).unwrap();
+        } else {
+            assert_eq!(fs::read_to_string(&choice).unwrap(), "declined");
+        }
+        library.uninstall(identity).unwrap();
+        assert!(!app.exists() && !choice.exists());
+        assert_eq!(fs::read_to_string(foreign).unwrap(), "keep");
+        if installed {
+            assert!(!data.exists());
+        } else {
+            assert_eq!(files(&data), before);
+        }
+    }
+}
