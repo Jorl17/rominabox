@@ -284,10 +284,12 @@ void video_toggles_fullscreen(void *menu)
 
 void restart_dismisses_slot_feedback(void *menu)
 {
-   press(menu, "f7");
-   press(menu, "f6");
+   press(menu, "f2");
+   rib_rmlui_notify_state_task(host.state_path.c_str(), selected(), true, true);
+   play(menu);
    check(notice().find("SLOT") != std::string::npos, "there is a slot notice before restart");
    open_menu(menu, true);
+   check(inspect.words("status").find("SAVED") != std::string::npos, "the menu reports the completed save");
    const int before = host.restarts;
    for (const char *id : {"restart", "restart-confirm"})
    {
@@ -297,6 +299,9 @@ void restart_dismisses_slot_feedback(void *menu)
    check(host.restarts == before + 1, "the game restarted");
    open_menu(menu, false);
    expect_notice("<no notice>", "a previous slot notice does not return over the restarted game");
+   open_menu(menu, true);
+   check(inspect.words("status").find("CHOOSE A ") == 0, "the first pause after restart shows the design's prompt");
+   open_menu(menu, false);
 }
 
 /* The next launch starts on the slot chosen last, and QUICK SAVE saves to
