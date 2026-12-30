@@ -199,6 +199,15 @@ def check_builder_merge() -> None:
         notice = (merged / folder / build_chdman.NOTICE).read_text(encoding="utf-8")
         assert "src/arm64.h" in notice and "src/x86_64.h" in notice
         assert notice.count(common) == notice.count("Licence") == 1
+        # A default local build uses the host CLI and a universal player kit.
+        # Tauri copies the universal preview from the kit before we finish it.
+        app = root / "release/bundle/macos" / f"{build_builder.PRODUCT}.app"
+        shutil.copytree(arm, app)
+        renderer = Path("Contents/Resources/preview/rml-preview")
+        shutil.copy2(merged / renderer, app / renderer)
+        local = build_builder.macos_finish(root)
+        mac_release.check(local, ["arm64"])
+        assert build_builder.processors_of(merged / renderer) == ["arm64", "x86_64"]
         other = intel / folder / build_chdman.NOTICE
         other.write_text(other.read_text(encoding="utf-8") + "Different terms", encoding="utf-8")
         try:
