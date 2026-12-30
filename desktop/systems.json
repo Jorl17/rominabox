@@ -715,8 +715,18 @@
       "category": "disc",
       "recommendedFilters": {
         "default": [
+          "rominabox-crt",
           "sharp-bilinear-simple",
-          "crt-easymode"
+          "crt-easymode",
+          "crt-guest-advanced",
+          "crt-royale"
+        ],
+        "pal": [
+          "rominabox-crt",
+          "sharp-bilinear-simple",
+          "crt-easymode",
+          "crt-guest-advanced",
+          "crt-royale-pal"
         ]
       },
       "headerTitle": {
@@ -772,8 +782,18 @@
       "category": "disc",
       "recommendedFilters": {
         "default": [
+          "rominabox-crt",
           "sharp-bilinear-simple",
-          "crt-easymode"
+          "crt-easymode",
+          "crt-guest-advanced",
+          "crt-royale"
+        ],
+        "pal": [
+          "rominabox-crt",
+          "sharp-bilinear-simple",
+          "crt-easymode",
+          "crt-guest-advanced",
+          "crt-royale-pal"
         ]
       },
       "headerTitle": {
@@ -843,8 +863,18 @@
       "category": "disc",
       "recommendedFilters": {
         "default": [
+          "rominabox-crt",
           "sharp-bilinear-simple",
-          "crt-easymode"
+          "crt-easymode",
+          "crt-guest-advanced",
+          "crt-royale"
+        ],
+        "pal": [
+          "rominabox-crt",
+          "sharp-bilinear-simple",
+          "crt-easymode",
+          "crt-guest-advanced",
+          "crt-royale-pal"
         ]
       }
     },
