@@ -44,6 +44,7 @@ pub enum Setting {
     Language,
     Orientation,
     FrameBlending,
+    FramebufferEmulation,
     SecondStick,
     Dithering,
     Trilinear,
@@ -360,6 +361,15 @@ pub fn profile(core: &Core, target: Target) -> Profile {
                 Key("mupen64plus-aspect"),
                 "4:3",
                 &[("4:3", "Original"), ("16:9 adjusted", "Wide")],
+            );
+            p.control(
+                FramebufferEmulation,
+                Group::Compatibility,
+                "Framebuffer effects",
+                "If the screen stays black, try turning this off. Some effects and on-screen displays may disappear.",
+                Key("mupen64plus-EnableFBEmulation"),
+                "True",
+                &[("True", "On"), ("False", "Off")],
             );
         }
         "dolphin" => {
