@@ -107,3 +107,23 @@ macro_rules! shipped {
     };
 }
 pub(crate) use shipped;
+
+/// A read-only folder inside packaged content and its destination under
+/// the game's system directory. The launcher accepts only these pairs.
+#[derive(Clone, Copy)]
+pub(crate) struct Resource {
+    pub source: &'static str,
+    pub directory: &'static str,
+}
+
+macro_rules! resource {
+    ($name:ident) => {
+        const {
+            $crate::launch_contract::Resource {
+                source: $crate::launch_contract::declared(&["RIB_RESOURCE"], stringify!($name), 1),
+                directory: $crate::launch_contract::declared(&["RIB_RESOURCE"], stringify!($name), 2),
+            }
+        }
+    };
+}
+pub(crate) use resource;

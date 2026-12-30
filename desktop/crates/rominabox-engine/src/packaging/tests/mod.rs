@@ -38,6 +38,7 @@ fn write_test_launcher(settings: ExportRequest) -> String {
         "identity",
         OsStr::new("content/game.bin"),
         &settings,
+        None,
     )
     .unwrap();
     fs::read_to_string(launcher).unwrap()

@@ -276,6 +276,7 @@ pub(super) fn write_launch_plan(
     identity: &str,
     rom: &OsStr,
     request: &ExportRequest,
+    resource: Option<crate::launch_contract::Resource>,
 ) -> Result<(), ExportError> {
     if identity.contains(['\n', '\t', '/']) {
         return Err(ExportError::new(
@@ -324,6 +325,9 @@ pub(super) fn write_launch_plan(
     let mut plan = String::from("rominabox-launch\t1\n");
     plan += &line(plan_field!(Identity), identity);
     plan += &line(plan_field!(Content), &content);
+    if let Some(mapping) = resource {
+        plan += &line(plan_field!(Resource), mapping.directory);
+    }
     plan += &line(plan_field!(Title), &request.game.title);
     // For the game's manifest, which a backup of its data and the builder's
     // list of games read.

@@ -21,7 +21,31 @@ const MOST_GAMES: usize = 512;
 const FIELDS: [&str; 7] = ["identity", "title", "system", "console", "content", "app", "made_with"];
 const PLAYER_FILE: &str = "player_file";
 
+/// Keep the launcher's per-game lock across maintenance and updates.
+#[repr(C)]
+pub(crate) struct ResourceGuard {
+    handle: i64,
+}
+
+impl Drop for ResourceGuard {
+    fn drop(&mut self) {
+        unsafe { fs_lock_release(self) }
+    }
+}
+
+pub(crate) fn maintenance(data: &Path) -> Result<ResourceGuard, String> {
+    let path = c_path(data)?;
+    let mut guard = ResourceGuard { handle: 0 };
+    match unsafe { rib_resource_begin(path.as_ptr(), c"".as_ptr(), &mut guard) } {
+        0 => Ok(guard),
+        1 => Err("This game is in use. Close it and try again.".into()),
+        _ => Err("We couldn’t verify the HD textures in this game’s data folder.".into()),
+    }
+}
+
 extern "C" {
+    fn rib_resource_begin(data: *const c_char, directory: *const c_char, lock: *mut ResourceGuard) -> c_int;
+    fn fs_lock_release(lock: *mut ResourceGuard);
     fn rib_game_get(game: *const RawGame, name: *const c_char) -> *const c_char;
     fn rib_game_set(game: *mut RawGame, name: *const c_char, value: *const c_char) -> c_int;
     fn rib_game_player_file_count(game: *const RawGame) -> usize;

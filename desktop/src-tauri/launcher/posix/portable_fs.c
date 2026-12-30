@@ -199,11 +199,11 @@ int fs_write_file(const char *path, const void *data, size_t size) {
     return -1;
 }
 
-int fs_lock_acquire(const char *path, fs_lock *lock) {
+static int lock_file(const char *path, fs_lock *lock, int flags) {
     int descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (descriptor < 0)
         return -1;
-    while (flock(descriptor, LOCK_EX) != 0) {
+    while (flock(descriptor, LOCK_EX | flags) != 0) {
         if (errno != EINTR) {
             int saved = errno;
             close(descriptor);
@@ -214,6 +214,33 @@ int fs_lock_acquire(const char *path, fs_lock *lock) {
     /* One more than the descriptor, so that a zeroed lock is empty. */
     lock->handle = (long long)descriptor + 1;
     return 0;
+}
+
+int fs_lock_acquire(const char *path, fs_lock *lock) {
+    return lock_file(path, lock, 0);
+}
+
+int fs_lock_try(const char *path, fs_lock *lock) {
+    return lock_file(path, lock, LOCK_NB);
+}
+
+int fs_link_directory(const char *path, const char *target) {
+    return symlink(target, path);
+}
+
+int fs_unlink_directory(const char *path, const char *target) {
+    size_t length = strlen(target);
+    char *value = malloc(length + 1);
+    int matches;
+    if (!value)
+        return -1;
+    matches = readlink(path, value, length + 1) == (ssize_t)length && !memcmp(value, target, length);
+    free(value);
+    if (!matches) {
+        errno = EINVAL;
+        return -1;
+    }
+    return unlink(path);
 }
 
 void fs_lock_release(fs_lock *lock) {

@@ -9,7 +9,7 @@ fn launcher_quotes_hostile_content_filename_as_data() {
     let hostile = OsStr::new("content/weird'$(touch PWNED)`echo nope`.bin");
     let mut settings = request(false);
     settings.game.title = "Game's $(title) `literal`".into();
-    write_launch_plan(&launcher, "identity", hostile, &settings).unwrap();
+    write_launch_plan(&launcher, "identity", hostile, &settings, None).unwrap();
     let plan = fs::read_to_string(launcher).unwrap();
 
     assert!(plan.contains("content\tcontent/weird'$(touch PWNED)`echo nope`.bin\n"));
@@ -312,6 +312,7 @@ fn splash_without_menu_uses_rmlui_but_disables_menu_shortcuts() {
         "identity",
         OsStr::new("content/game.bin"),
         &request(true),
+        None,
     )
     .unwrap();
     let script = fs::read_to_string(launcher).unwrap();
@@ -417,4 +418,46 @@ fn a_mac_games_files_are_named_with_slashes_on_any_builder() {
     let disc = Path::new("content").join("disc one").join("Track 01.bin");
     assert_eq!(launch_path(&ExportTarget::Macos, &disc), "content/disc one/Track 01.bin");
     assert_eq!(launch_path(&ExportTarget::Windows, &disc), disc.to_string_lossy());
+}
+
+#[test]
+fn stage_mapped_textures_once_and_launch_without_an_author_path() {
+    use crate::content::textures::TextureAdapter;
+    use crate::enhancements::Profile;
+    let root = rominabox_scratch::Scratch::dir("rominabox-texture-plan");
+    let rom = root.join("game.z64");
+    let mut cartridge = [0; 64];
+    cartridge[..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+    cartridge[32..36].copy_from_slice(b"GAME");
+    fs::write(&rom, cartridge).unwrap();
+    let pack = root.join("original");
+    fs::create_dir(&pack).unwrap();
+    let name = "GAME#12a4bcde#0#2_all.png";
+    image::RgbImage::new(4, 4).save(pack.join(name)).unwrap();
+    let mut settings = request(false);
+    settings.game.rom = rom.clone();
+    settings.game.enhancements.texture_pack = Some(pack.clone());
+    let mut profile = Profile::default();
+    let adapter = TextureAdapter::GlideN64;
+    profile.textures = Some(adapter);
+    let content = crate::content::collect_for(&rom, Some("n64")).unwrap();
+    let staged = root.join("content");
+    let recipe = enhancements::textures(
+        &settings,
+        &profile,
+        &content,
+        &staged,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(recipe, Path::new("content/textures"));
+    assert_eq!(fs::read(root.join(recipe).join("GAME").join(name)).unwrap(), fs::read(pack.join(name)).unwrap());
+    assert_eq!(fs::read_dir(staged).unwrap().count(), 1);
+    let launcher = root.join("launch.plan");
+    write_launch_plan(&launcher, "identity", OsStr::new("content/game.z64"), &settings, adapter.mapping()).unwrap();
+    let plan = fs::read_to_string(launcher).unwrap();
+    assert!(plan.lines().any(|line| line == "resource\tMupen64plus/hires_texture"));
+    assert!(!plan.contains(root.to_str().unwrap()));
 }

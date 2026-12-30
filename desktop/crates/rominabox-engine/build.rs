@@ -57,6 +57,7 @@ fn game_data() {
     let platform = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") { "windows" } else { "posix" };
     let ours = [
         gamedata.join("game_data.c"),
+        launcher.join("resource_map.c"),
         launcher.join("portable_fs.c"),
         launcher.join(platform).join("portable_fs.c"),
     ];

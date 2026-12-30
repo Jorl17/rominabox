@@ -13,6 +13,7 @@ use zip::ZipArchive;
 
 use super::{extension_of, ContentFile, FileRole, Staging};
 use crate::discs::{self, DiscRead};
+use crate::launch_contract::{resource, Resource};
 
 mod android;
 mod loose;
@@ -66,9 +67,17 @@ impl TextureAdapter {
 
     /// Where to stage the files returned by [`Self::inspect`].
     pub fn location(self) -> TextureLocation {
+        match self.mapping() {
+            None => TextureLocation::Content,
+            Some(_) => TextureLocation::System,
+        }
+    }
+
+    pub(crate) fn mapping(self) -> Option<Resource> {
         match self {
-            Self::Pcee2 => TextureLocation::Content,
-            Self::Flycast | Self::GlideN64 => TextureLocation::System,
+            Self::Pcee2 => None,
+            Self::Flycast => Some(resource!(Flycast)),
+            Self::GlideN64 => Some(resource!(GlideN64)),
         }
     }
 
@@ -338,15 +347,7 @@ fn unreadable(path: &Path) -> String {
 
 fn metadata(path: &Path) -> Result<fs::Metadata, String> {
     let info = fs::symlink_metadata(path).map_err(|_| unreadable(path))?;
-    #[cfg(windows)]
-    let linked = {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    };
-    #[cfg(unix)]
-    let linked = info.is_symlink();
-    if linked {
+    if crate::files::linked(&info) {
         return Err("This texture pack contains a link. Choose the original files instead.".into());
     }
     Ok(info)

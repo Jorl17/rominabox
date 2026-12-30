@@ -142,12 +142,8 @@ fn regular(path: &Path, directory: bool) -> bool {
     let Ok(data) = fs::symlink_metadata(path) else {
         return false;
     };
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if data.file_attributes() & 0x400 != 0 {
-            return false;
-        }
+    if crate::files::linked(&data) {
+        return false;
     }
     if directory {
         data.is_dir()

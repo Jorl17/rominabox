@@ -19,6 +19,7 @@
 #include <CoreServices/CoreServices.h>
 
 #include "../launch.h"
+#include "../launch_resources.h"
 #include "../portable_fs.h"
 #include "../posix/log_output.h"
 #include "../../../../vendor/retroarch/rominabox_game_data.h"
@@ -119,6 +120,7 @@ static void prepare(void) {
     struct passwd *user = getpwuid(getuid());
     LaunchPlaces places = {0};
     Launch launch;
+    LaunchGame game;
     size_t index;
 
     if (_NSGetExecutablePath(executable, &exec_path_size) != 0)
@@ -180,6 +182,9 @@ static void prepare(void) {
                 places.previous_user_data = accounts_root;
         }
     }
+    rominabox_read_game(resources, &game);
+    if (launch_resources_begin(&game, user_data))
+        rominabox_launch_refuse("This game is already open. Close it and try again.");
     rominabox_prepare_launch(&places, &launch);
 
     for (index = 0; index < launch.variable_count; index++) {
@@ -201,15 +206,13 @@ static void prepare(void) {
     /* On RESET we remove the data folder only when it is directly inside the
      * games folder, as on Windows, because a game run without its sandbox,
      * such as a test build, has all of the person's rights. */
-    {
-        LaunchGame game;
-        rominabox_read_game(resources, &game);
-        if (rominabox_game_folder_to_forget(&game, user_data, forget_folder, sizeof forget_folder) == 0)
-            atexit(forget_if_asked);
-    }
+    if (rominabox_game_folder_to_forget(&game, user_data, forget_folder, sizeof forget_folder) == 0)
+        atexit(forget_if_asked);
     rominabox_launch_join(restart_marker, sizeof restart_marker, launch.data_dir, RIB_DATA_RESTART_MARKER);
     snprintf(restart_app, sizeof restart_app, "%s", bundle);
     atexit(restart_if_asked);
+    /* Exit handlers run in reverse order. Release before restart or removal. */
+    launch_resources_attach(&game, resources, NULL);
 
     forwarded_argv[0] = strdup(executable);
     if (!forwarded_argv[0])

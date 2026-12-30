@@ -66,6 +66,9 @@
 #ifndef RIB_SHIPPED_FILES
 #define RIB_SHIPPED_FILES(name, app, data)
 #endif
+#ifndef RIB_RESOURCE
+#define RIB_RESOURCE(name, source, directory)
+#endif
 
 RIB_APP_FILE(Plan, "launch.plan")
 /* The game's icon as a picture, which the launcher copies beside the game's
@@ -84,6 +87,11 @@ RIB_WINDOWS_PART(Player, "Runtime/retroarch.exe")
 
 RIB_PLAN_FIELD(Identity, "identity")
 RIB_PLAN_FIELD(Content, "content")
+/* Only a declared directory can be requested. The source is always
+ * relative to the resolved content folder, the directory to system. */
+RIB_PLAN_FIELD(Resource, "resource")
+RIB_RESOURCE(Flycast, "textures", "dc/textures")
+RIB_RESOURCE(GlideN64, "textures", "Mupen64plus/hires_texture")
 RIB_PLAN_FIELD(Title, "title")
 /* The console's id, as in desktop/systems.json, and its name, for the
  * game's manifest. */
@@ -165,3 +173,4 @@ RIB_SHIPPED_FILES(Patches, "patches", ".")
 #undef RIB_PLAYER_FOLDER
 #undef RIB_SHIPPED_SETTINGS
 #undef RIB_SHIPPED_FILES
+#undef RIB_RESOURCE

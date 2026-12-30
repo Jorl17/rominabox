@@ -283,7 +283,8 @@ impl Library {
     /// Replace the data of the game `identity` with that of the `which`th
     /// game in `zip`.
     pub fn import(&self, zip: &Path, which: usize, identity: &str) -> Result<(), String> {
-        game_data::import(zip, which, &self.ready(identity)?.data)
+        let (game, _guard) = self.maintenance(identity)?;
+        game_data::import(zip, which, &game.data)
     }
 
     /// Import each game in `zip` into the game with the same identity on
@@ -317,16 +318,23 @@ impl Library {
         Ok(game)
     }
 
+    fn maintenance(&self, identity: &str) -> Result<(InstalledGame, game_data::ResourceGuard), String> {
+        let game = self.ready(identity)?;
+        let guard = game_data::maintenance(&game.data)?;
+        Ok((game, guard))
+    }
+
     /// Remove the saves, states, memory cards, controls and settings of the
     /// game `identity`, which stays installed and starts as new.
     pub fn reset(&self, identity: &str) -> Result<(), String> {
-        game_data::reset(&self.ready(identity)?.data)
+        let (game, _guard) = self.maintenance(identity)?;
+        game_data::reset(&game.data)
     }
 
     /// Remove everything stored for the game `identity`, whose app is gone
     /// (`forget`).
     pub fn remove(&self, identity: &str) -> Result<(), String> {
-        let game = self.ready(identity)?;
+        let (game, _guard) = self.maintenance(identity)?;
         if game.app_present {
             return Err(format!(
                 "\u{201c}{}\u{201d} is still installed at {}. We only remove the data of games whose app is gone.",
@@ -341,7 +349,7 @@ impl Library {
     /// contains the path to its app, so we delete the file or bundle at that
     /// path only when it is this game's app (`Layout::is_app_of`).
     pub fn uninstall(&self, identity: &str) -> Result<(), String> {
-        let game = self.ready(identity)?;
+        let (game, _guard) = self.maintenance(identity)?;
         if !game.app_present {
             return Err(format!(
                 "\u{201c}{}\u{201d} is not installed at {} any more. Remove its data instead.",
@@ -383,8 +391,9 @@ impl Library {
 
     /// The app of the game `identity`, to change it, when the game is not
     /// running.
-    fn app_to_change(&self, identity: &str, verb: &str) -> Result<PathBuf, String> {
-        self.own_app(&self.ready(identity)?, verb)
+    fn app_to_change(&self, identity: &str, verb: &str) -> Result<(PathBuf, game_data::ResourceGuard), String> {
+        let (game, guard) = self.maintenance(identity)?;
+        Ok((self.own_app(&game, verb)?, guard))
     }
 
     /// Open the game `identity`, as a double click on its app does.

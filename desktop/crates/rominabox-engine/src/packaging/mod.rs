@@ -649,6 +649,7 @@ where
         &identity,
         OsStr::new(&launch_path(&request.game.target, &rom_relative)),
         request,
+        texture_path.as_ref().and(profile.textures).and_then(|adapter| adapter.mapping()),
     )?;
     let manifest = serde_json::json!({
         "formatVersion": 1,

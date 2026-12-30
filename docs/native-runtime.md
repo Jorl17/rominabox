@@ -183,6 +183,24 @@ the executable and record that choice. With **Uninstall** in the game,
 we remove matching installed files and player data. We leave the program
 and any portable folder beside it in place.
 
+### Read-only resources
+
+Prefer a core option for a resource directory. For a core that opens files
+directly under `system`, declare the directory and its source under
+`content` with `RIB_RESOURCE` in
+[`launch_contract.inc`](../desktop/src-tauri/launcher/launch_contract.inc).
+Include only the declared directory in the launch plan. Never redirect
+the whole system folder. PCEE2 reads textures beside the disc directly.
+
+For these mappings we keep a per-game lock while playing or moving files.
+On macOS we create a symbolic link. On Windows we create a directory
+junction on the same computer, with read access to the target in the
+game’s sandbox. We keep the original files in one place. We remove the
+link at exit and check for interrupted launches before using the folder
+again. We remove a link only when its type and destination match the
+record in the game’s data. If a folder or an unknown link occupies that
+location, we leave it alone and report the conflict.
+
 ## Automated checks
 
 ```sh

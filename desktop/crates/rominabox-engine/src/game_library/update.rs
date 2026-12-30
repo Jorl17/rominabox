@@ -279,7 +279,7 @@ impl Library {
         cache: &Path,
         newest: impl FnOnce(&GameCore, &[Target]) -> Result<Vec<(Target, PathBuf)>, String>,
     ) -> Result<CoreUpdate, String> {
-        let app = self.app_to_change(identity, "update")?;
+        let (app, _guard) = self.app_to_change(identity, "update")?;
         let work = Work::beside(&app)?;
         let opened = Opened::open(self.layout, &app, &work)?;
         let resources = opened.resources();
@@ -309,7 +309,7 @@ impl Library {
             Layout::Windows => ExportTarget::Windows,
             Layout::Macos => ExportTarget::Macos,
         };
-        let app = self.app_to_change(identity, "update")?;
+        let (app, _guard) = self.app_to_change(identity, "update")?;
         let work = Work::beside(&app)?;
         let opened = Opened::open(self.layout, &app, &work)?;
         let resources = opened.resources();

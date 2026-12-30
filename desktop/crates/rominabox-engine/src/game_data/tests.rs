@@ -286,3 +286,46 @@ fn a_game_without_a_manifest_is_not_exported() {
     assert!(error.contains("has no manifest yet"), "{error}");
     assert!(!root.join("out.zip").exists() && !root.join("out.zip.partial").exists());
 }
+
+#[test]
+fn library_maintenance_respects_an_open_game_and_reclaims_an_abandoned_mapping() {
+    use crate::game_library::{Layout, Library};
+    extern "C" {
+        fn rib_resource_attach(
+            data: *const c_char,
+            directory: *const c_char,
+            content: *const c_char,
+            lock: *const ResourceGuard,
+        ) -> c_int;
+    }
+    let root = Scratch::dir("rominabox-mapped-game");
+    let library = Library::at(root.join("games"), Layout::of_host().unwrap());
+    let identity = "cccccccccccccccccccccccc";
+    let data = library.data_dir(identity);
+    let mut record = game(identity, "Example", "dreamcast", "Example");
+    record.app.clear();
+    played(&data, "", &record);
+    let content = root.join("Game Data");
+    put(&content, &[("textures/image.png", "outside")]);
+    let directory = c_text(crate::launch_contract::resource!(Flycast).directory);
+    let path = c_path(&data).unwrap();
+    let source = c_path(&content).unwrap();
+    let mut owner = ResourceGuard { handle: 0 };
+    unsafe {
+        assert_eq!(rib_resource_begin(path.as_ptr(), directory.as_ptr(), &mut owner), 0);
+        assert_eq!(rib_resource_attach(path.as_ptr(), directory.as_ptr(), source.as_ptr(), &owner), 0);
+    }
+    let link = data.join("system/dc/textures");
+    assert_eq!(fs::read(link.join("image.png")).unwrap(), b"outside");
+    let backup = root.join("backup.zip");
+    library.export(None, &backup).unwrap();
+    assert!(library.reset(identity).is_err());
+    assert!(library.import(&backup, 0, identity).is_err());
+    assert!(data.join("saves/Example.srm").exists());
+    drop(owner);
+    library.reset(identity).unwrap();
+    assert!(link.symlink_metadata().is_err());
+    library.import(&backup, 0, identity).unwrap();
+    assert!(data.join("saves/Example.srm").exists());
+    assert_eq!(fs::read(content.join("textures/image.png")).unwrap(), b"outside");
+}

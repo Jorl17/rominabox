@@ -73,6 +73,7 @@ typedef struct {
     char title[LAUNCH_PATH_CAP];
     /* The data folder, with $user_data standing for the per-user folder. */
     char data_template[LAUNCH_PATH_CAP];
+    char resource[128];
     /* The network, and the QUICK SIGN IN folder when accounts_name is set. */
     int achievements;
     char accounts_name[128];

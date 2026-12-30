@@ -32,6 +32,13 @@ def main() -> int:
     includes = [LAUNCHER, LAUNCHER / platform, GAMEDATA, ROOT / "vendor/miniz", ROOT / "vendor/retroarch",
                 native_build.LIBRETRO_COMMON / "include"]
     flags = [flag for folder in includes for flag in ("-I", str(folder))]
+    mappings = toolchain.executable(OUTPUT / "test_resource_map")
+    resources = [LAUNCHER / "resource_map.c", LAUNCHER / "portable_fs.c", LAUNCHER / platform / "portable_fs.c",
+                 ROOT / "scripts/native_runtime/test_resource_map.c"]
+    subprocess.run([cc, "-std=gnu99", "-Wall", "-Wextra", "-Werror", *flags, "-o", str(mappings),
+                    *map(str, resources)], check=True)
+    with tempfile.TemporaryDirectory(prefix="rominabox-resources-") as folder:
+        subprocess.run([str(mappings), folder], check=True, timeout=20)
     # miniz and rjson are their libraries' own code, which we compile without
     # our warnings.
     objects = [OUTPUT / f"test_game_data_{library.stem}.o" for library in native_build.LIBRARIES]
@@ -54,6 +61,7 @@ def main() -> int:
                native_build.LIBRETRO_COMMON / "include"]
     windows_flags = [flag for folder in windows for flag in ("-I", str(folder))]
     for source, warnings in [(GAMEDATA / "game_data.c", ["-Wall", "-Wextra", "-Werror"]),
+                             (LAUNCHER / "resource_map.c", ["-Wall", "-Wextra", "-Werror"]),
                              (LAUNCHER / "windows" / "portable_fs.c", ["-Wall", "-Wextra", "-Werror"]),
                              *((library, ["-w"]) for library in native_build.LIBRARIES)]:
         subprocess.run([zig, "cc", "-target", "x86_64-windows-gnu", "-std=gnu99", *warnings, *windows_flags,

@@ -39,7 +39,7 @@ pub(super) fn configure(
     Ok(())
 }
 
-/// Stage a pack beside the entry point, then record its new location in
+/// Stage a pack inside the game content, then record its new location in
 /// the recipe so a later runtime update needs no original files.
 pub(super) fn textures(
     request: &ExportRequest,
@@ -64,6 +64,15 @@ pub(super) fn textures(
         .flat_map(|f| f.written())
         .map(|p| p.to_string_lossy().to_lowercase())
         .collect();
+    let pack_root = match adapter.mapping() {
+        Some(mapping) => {
+            if taken.iter().any(|name| Path::new(name).starts_with(mapping.source)) {
+                return Err(invalid("The game already contains a folder for HD textures."));
+            }
+            PathBuf::from(mapping.source)
+        }
+        None => parent.join("textures"),
+    };
     if let Some(conversion) = pack.conversion {
         let relative = parent.join(&conversion.directory);
         let key = relative.to_string_lossy().to_lowercase();
@@ -99,7 +108,11 @@ pub(super) fn textures(
     }
     for mut file in pack.files {
         check_cancelled(cancelled)?;
-        file.relative = parent.join(&file.relative);
+        file.relative = match adapter.mapping() {
+            Some(mapping) => pack_root.join(file.relative.strip_prefix(mapping.directory)
+                .map_err(|_| invalid("A texture is outside the game's texture folder."))?),
+            None => parent.join(&file.relative),
+        };
         if !taken.insert(file.relative.to_string_lossy().to_lowercase()) {
             return Err(invalid(
                 "A texture has the same name as another game file. Choose a different pack.",
@@ -107,7 +120,7 @@ pub(super) fn textures(
         }
         app_files::copy_content_file(&file, root)?;
     }
-    Ok(Some(Path::new("content").join(parent).join("textures")))
+    Ok(Some(Path::new("content").join(pack_root)))
 }
 
 /// Only use a tool installed with the authoring application. A game or

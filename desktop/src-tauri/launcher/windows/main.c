@@ -19,6 +19,7 @@
 
 #include "../accounts_folder.h"
 #include "../launch.h"
+#include "../launch_resources.h"
 #include "../portable_fs.h"
 #include "pad_relay.h"
 #include "unpack.h"
@@ -356,7 +357,7 @@ static void game_data_folder_inside(const LaunchGame *game, char *out, size_t ou
  * for it, so the game still opens and closes as one program. `restart`
  * becomes 1 when the player imported data in the menu, after which we start
  * the game again (RIB_DATA_RESTART_MARKER). */
-static int start_in_sandbox(const char *folder, const LaunchGame *game, int *restart) {
+static int start_in_sandbox(const char *folder, const LaunchGame *game, PSID sandbox, int *restart) {
     char accounts[LAUNCH_PATH_CAP];
     char previous[LAUNCH_PATH_CAP];
     char *user_data = local_application_data();
@@ -378,7 +379,7 @@ static int start_in_sandbox(const char *folder, const LaunchGame *game, int *res
     char marker[LAUNCH_PATH_CAP];
 
     game_program(program, sizeof program / sizeof program[0]);
-    capabilities.AppContainerSid = sandbox_of(game);
+    capabilities.AppContainerSid = sandbox;
     let_sandbox(capabilities.AppContainerSid, folder, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE);
     if (content_root) {
         wchar_t *content = wide(content_root);
@@ -458,7 +459,6 @@ static int start_in_sandbox(const char *folder, const LaunchGame *game, int *res
         CloseHandle(job);
     DeleteProcThreadAttributeList(attributes);
     HeapFree(GetProcessHeap(), 0, attributes);
-    FreeSid(capabilities.AppContainerSid);
     LocalFree(internet);
     free(line);
     free(user_data_wide);
@@ -496,6 +496,7 @@ static void forget_if_asked(const LaunchGame *game) {
     rominabox_launch_join(marker, sizeof marker, data, RIB_FORGET_MARKER);
     if (fs_exists(marker)) {
         support_uninstall();
+        launch_resources_finish();
         if (game->sandbox) {
             DeleteAppContainerProfile(wide_name);
             /* The sandbox's folder, if anything is left of it. It is the folder
@@ -683,6 +684,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
         char folder[LAUNCH_PATH_CAP];
         char resources[LAUNCH_PATH_CAP];
         LaunchGame game;
+        PSID sandbox = NULL;
         wchar_t self[WIDE_PATH_CAP];
         char *user_data = local_application_data();
         own_path(self, sizeof self / sizeof self[0]);
@@ -694,9 +696,25 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
         game_folder(folder, sizeof folder);
         rominabox_launch_join(resources, sizeof resources, folder, part_Resources);
         rominabox_read_game(resources, &game);
+        if (game.sandbox) {
+            PWSTR container;
+            char *inside;
+            sandbox = sandbox_of(&game);
+            container = sandbox_folder(&game);
+            inside = container ? utf8(container) : NULL;
+            if (launch_resources_begin(&game, inside)) {
+                char data[LAUNCH_PATH_CAP];
+                game_data_folder_inside(&game, data, sizeof data);
+                one_game_per_data_folder(data);
+                rominabox_launch_refuse("This game is in use. Close it and try again.");
+            }
+            free(inside);
+            CoTaskMemFree(container);
+        }
         SetEnvironmentVariableW(outside_content, NULL);
         SetEnvironmentVariableW(L"" RIB_ENV_INSTALLED, NULL);
         content_root = support_prepare(self, resources, user_data, game.identity);
+        launch_resources_attach(&game, resources, content_root);
         free(user_data);
         {
             int code;
@@ -705,10 +723,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
              * again, and its launcher inside imports the zip. */
             do {
                 restart = 0;
-                code = game.sandbox ? start_in_sandbox(folder, &game, &restart)
+                code = game.sandbox ? start_in_sandbox(folder, &game, sandbox, &restart)
                                     : run(local_application_data(), NULL);
             } while (restart);
+            launch_resources_detach();
+            if (sandbox)
+                FreeSid(sandbox);
             forget_if_asked(&game);
+            launch_resources_finish();
             return code;
         }
     }

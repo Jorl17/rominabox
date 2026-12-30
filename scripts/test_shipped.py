@@ -649,9 +649,47 @@ def windows_build(directory: Path) -> list[str]:
     return failures
 
 
+def run_resource_plan() -> list[str]:
+    """Run the standalone Mac plan binary through normal exit. It contains
+    no player. A refusal with an occupied destination proves it used the
+    declaration, even though the mapping is gone after a successful exit."""
+    if sys.platform != "darwin":
+        return []
+    with scratch.scratch("rominabox-resource-plan-") as made:
+        root = Path(made).resolve()
+        binary, resources = compile_plan(root)
+        env = {**os.environ, TEST_USER_DATA_ENV: str(root), QUIET_ENV: "1"}
+        env.pop("ROMINABOX_PLAN_ONLY", None)
+        location = "ROM-in-a-Box/Games/plan"
+        pack = resources / "content/textures"
+        pack.mkdir(parents=True)
+        sample = pack / "sample.png"
+        sample.write_bytes(b"sample")
+        plan = resources / "launch.plan"
+        write(plan, "identity\tplan\nsandbox\t1\ncontent\tcontent/Example.gdi\n"
+              f"data_dir\t$user_data/{location}\nmanaged\tlogs\nmanaged\tsystem\n"
+              "resource\tdc/textures\n---config---\naudio_driver = \"null\"\n")
+        link = root / location / "system/dc/textures"
+        for attempt in range(2):
+            ran = subprocess.run([binary], env=env, capture_output=True, text=True, timeout=15)
+            if ran.returncode or not link.parent.is_dir() or link.is_symlink() or link.exists():
+                return [f"resource launch {attempt}: {ran.returncode} {ran.stderr}"]
+            if not attempt:
+                # The launcher must refuse to replace even a link to the
+                # correct source when it has no record of creating it.
+                link.symlink_to(pack)
+                refused = subprocess.run([binary], env=env, capture_output=True, timeout=15)
+                if refused.returncode != 1 or not link.is_symlink() or link.readlink() != pack:
+                    return ["the launcher accepted or removed an unrelated link"]
+                link.unlink()
+        if sample.read_bytes() != b"sample":
+            return ["resource cleanup changed the source"]
+    return []
+
+
 def main() -> int:
     failures = (run() + run_player_settings() + run_game_manifest() + run_shader_choice() + run_plan_places() + run_forget_places()
-                + run_menu_sounds())
+                + run_menu_sounds() + run_resource_plan())
     with scratch.scratch("rominabox-core-options-windows-") as made:
         failures += windows_build(Path(made))
     for failure in failures:

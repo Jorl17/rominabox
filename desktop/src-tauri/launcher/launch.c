@@ -665,6 +665,7 @@ static void read_game_from(const char *plan, LaunchGame *game) {
     field(plan, plan_Sandbox, sandbox, sizeof sandbox);
     game->sandbox = strcmp(sandbox, LAUNCH_SWITCH_ON) == 0;
     field(plan, plan_AccountsDir, game->accounts_name, sizeof game->accounts_name);
+    field(plan, plan_Resource, game->resource, sizeof game->resource);
     if (!field(plan, plan_DataDir, game->data_template, sizeof game->data_template))
         die("the launch plan has no data directory");
     if (!data_folder_below(game->data_template))

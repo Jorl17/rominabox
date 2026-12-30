@@ -7,6 +7,7 @@ use crate::{
     content::collect_for,
     discs::{self, DiscRead},
     dumps,
+    launch_contract::resource,
     packaging::ExportTarget,
     publish,
     systems::SheetParser,
@@ -14,7 +15,7 @@ use crate::{
 
 pub(super) fn flycast(game: &Path, root: &Path) -> Result<TexturePack, String> {
     let product = dreamcast_product(game)?;
-    let base = Path::new("dc/textures").join(product);
+    let base = Path::new(resource!(Flycast).directory).join(product);
     inspect(
         root,
         &base,
@@ -25,7 +26,7 @@ pub(super) fn flycast(game: &Path, root: &Path) -> Result<TexturePack, String> {
 
 pub(super) fn glide_n64(game: &Path, root: &Path) -> Result<TexturePack, String> {
     let name = n64_title(game)?;
-    let base = Path::new("Mupen64plus/hires_texture").join(&name);
+    let base = Path::new(resource!(GlideN64).directory).join(&name);
     let pack = inspect(
         root,
         &base,

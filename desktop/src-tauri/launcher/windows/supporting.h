@@ -3,7 +3,7 @@
 
 #include <wchar.h>
 
-/* Resolve before creating the AppContainer. A null result means that the
+/* Resolve before starting the sandboxed process. A null result means that the
  * game files are in the executable. */
 const char *support_prepare(const wchar_t *program, const char *resources,
                             const char *local, const char *identity);

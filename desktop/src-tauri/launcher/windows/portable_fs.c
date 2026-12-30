@@ -10,6 +10,8 @@
 #include <string.h>
 
 #include <windows.h>
+#include <winioctl.h>
+#include <stddef.h>
 #include <fcntl.h>
 #include <io.h>
 #include <stdint.h>
@@ -433,7 +435,7 @@ int fs_write_file(const char *path, const void *data, size_t size) {
     return -1;
 }
 
-int fs_lock_acquire(const char *path, fs_lock *lock) {
+static int lock_file(const char *path, fs_lock *lock, DWORD flags) {
     OVERLAPPED whole;
     wchar_t *name = wide(path);
     HANDLE file;
@@ -441,20 +443,28 @@ int fs_lock_acquire(const char *path, fs_lock *lock) {
         return -1;
     file = CreateFileW(name, GENERIC_READ | GENERIC_WRITE,
                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
-                       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+                       OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     free(name);
     if (file == INVALID_HANDLE_VALUE) {
         set_errno_from_windows();
         return -1;
     }
     memset(&whole, 0, sizeof whole);
-    if (!LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &whole)) {
+    if (!LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK | flags, 0, MAXDWORD, MAXDWORD, &whole)) {
         set_errno_from_windows();
         CloseHandle(file);
         return -1;
     }
     lock->handle = (long long)(intptr_t)file;
     return 0;
+}
+
+int fs_lock_acquire(const char *path, fs_lock *lock) {
+    return lock_file(path, lock, 0);
+}
+
+int fs_lock_try(const char *path, fs_lock *lock) {
+    return lock_file(path, lock, LOCKFILE_FAIL_IMMEDIATELY);
 }
 
 void fs_lock_release(fs_lock *lock) {
@@ -465,4 +475,84 @@ void fs_lock_release(fs_lock *lock) {
     UnlockFileEx((HANDLE)(intptr_t)lock->handle, 0, MAXDWORD, MAXDWORD, &whole);
     CloseHandle((HANDLE)(intptr_t)lock->handle);
     lock->handle = 0;
+}
+
+/* The mount point form of REPARSE_DATA_BUFFER. Both names are byte
+ * ranges in names. The kernel uses the NT path, Explorer the display path. */
+typedef struct {
+    DWORD tag;
+    WORD length, reserved;
+    WORD substitute, substitute_size, display, display_size;
+    WCHAR names[(MAXIMUM_REPARSE_DATA_BUFFER_SIZE - 16) / sizeof(WCHAR)];
+} Junction;
+
+static DWORD junction_data(Junction *point, const wchar_t *target) {
+    size_t count = wcslen(target);
+    size_t bytes = count * sizeof(WCHAR);
+    /* Junctions require a local volume. wide() normalized its absolute
+     * path and prefixed it with \\?\; the NT namespace uses \??\. */
+    if (count < 7 || wcsncmp(target, LONG_FORM, LONG_FORM_LENGTH) || target[5] != L':'
+        || 2 * bytes + 2 * sizeof(WCHAR) > sizeof point->names)
+        return 0;
+    memset(point, 0, sizeof *point);
+    point->tag = IO_REPARSE_TAG_MOUNT_POINT;
+    point->substitute_size = (WORD)bytes;
+    point->display = (WORD)(bytes + sizeof(WCHAR));
+    point->display_size = (WORD)(bytes - LONG_FORM_LENGTH * sizeof(WCHAR));
+    memcpy(point->names, target, bytes);
+    point->names[1] = L'?';
+    memcpy(point->names + count + 1, target + LONG_FORM_LENGTH, point->display_size);
+    point->length = (WORD)(8 + point->display + point->display_size + sizeof(WCHAR));
+    return point->length + 8;
+}
+
+static int directory_junction(const char *path, const char *target, int create) {
+    Junction expected, actual;
+    wchar_t *name = wide(path);
+    wchar_t *source = wide(target);
+    DWORD length = source ? junction_data(&expected, source) : 0;
+    DWORD returned = 0;
+    HANDLE handle;
+    FILE_DISPOSITION_INFO remove = {TRUE};
+    int result = -1;
+    free(source);
+    if (!name || !length) {
+        free(name);
+        errno = EINVAL;
+        return -1;
+    }
+    if (create && !CreateDirectoryW(name, NULL)) {
+        set_errno_from_windows();
+        free(name);
+        return -1;
+    }
+    /* Deny deletion while we check the entry and remove it through
+     * the same handle. Never open its target. */
+    handle = CreateFileW(name, DELETE | GENERIC_READ | (create ? GENERIC_WRITE : 0),
+                         FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                         FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (handle != INVALID_HANDLE_VALUE) {
+        if (create) {
+            if (DeviceIoControl(handle, FSCTL_SET_REPARSE_POINT, &expected, length, NULL, 0, &returned, NULL))
+                result = 0;
+            else
+                SetFileInformationByHandle(handle, FileDispositionInfo, &remove, sizeof remove);
+        } else if (DeviceIoControl(handle, FSCTL_GET_REPARSE_POINT, NULL, 0, &actual, sizeof actual, &returned, NULL)
+                   && returned == length && !memcmp(&actual, &expected, length)
+                   && SetFileInformationByHandle(handle, FileDispositionInfo, &remove, sizeof remove))
+            result = 0;
+        CloseHandle(handle);
+    }
+    free(name);
+    if (result)
+        errno = EACCES;
+    return result;
+}
+
+int fs_link_directory(const char *path, const char *target) {
+    return directory_junction(path, target, 1);
+}
+
+int fs_unlink_directory(const char *path, const char *target) {
+    return directory_junction(path, target, 0);
 }

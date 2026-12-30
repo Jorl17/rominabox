@@ -71,6 +71,13 @@ typedef struct fs_lock {
     long long handle;
 } fs_lock;
 int fs_lock_acquire(const char *path, fs_lock *lock);
+/* Like fs_lock_acquire but fail immediately when another process owns it. */
+int fs_lock_try(const char *path, fs_lock *lock);
 void fs_lock_release(fs_lock *lock);
+
+/* A directory link, never replacing an existing entry. Check its type and
+ * exact stored target, even after the target disappears, before unlinking. */
+int fs_link_directory(const char *path, const char *target);
+int fs_unlink_directory(const char *path, const char *target);
 
 #endif
