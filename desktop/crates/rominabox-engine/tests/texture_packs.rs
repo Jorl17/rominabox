@@ -646,7 +646,7 @@ fn gamecube_selects_the_right_region_for_a_folder_drop() {
     assert_eq!(adapter.location(), TextureLocation::Saves);
     assert!(!adapter.accepts_zip());
     for id in ["GAME01", "GAM", "GAMP01"] {
-        let sub = pack.join(id).join("Menus");
+        let sub = pack.join(id).join("GUI");
         fs::create_dir_all(&sub).unwrap();
         fs::write(sub.join(name), png()).unwrap();
         if id == "GAME01" {
@@ -693,6 +693,6 @@ fn gamecube_selects_the_right_region_for_a_folder_drop() {
             assert_eq!(checked["textures"]["images"], 1);
         }
     }
-    fs::write(pack.join("GAMP01/Menus").join(name), b"incomplete").unwrap();
+    fs::write(pack.join("GAMP01/GUI").join(name), b"incomplete").unwrap();
     assert!(adapter.inspect(&root.join("title.gcm"), &pack).is_err());
 }
