@@ -124,3 +124,32 @@ fn preserve_global_values_when_no_game_file_exists_and_allow_removal() {
         json!({"choices":{"resolution":"1"}})
     );
 }
+
+#[test]
+fn import_verified_core_values_for_other_consoles() {
+    for (system, line, control) in [
+        (
+            "gba",
+            "mgba_interframe_blending=mix_smart",
+            Setting::FrameBlending,
+        ),
+        ("lynx", "handy_rot=90", Setting::Orientation),
+        ("wonderswan", "wswan_language=japanese", Setting::Language),
+        ("neogeopocket", "ngp_language=japanese", Setting::Language),
+        ("atari5200", "a5200_mix_frames=mix", Setting::FrameBlending),
+        (
+            "atari7800",
+            "prosystem_gamepad_dual_stick_hack=enabled",
+            Setting::SecondStick,
+        ),
+        ("ps1", "pcsx_rearmed_dithering=disabled", Setting::Dithering),
+        (
+            "dreamcast",
+            "reicast_anisotropic_filtering=8",
+            Setting::Anisotropy,
+        ),
+    ] {
+        let review = preview(system, Windows, &Selection::default(), &[line]).unwrap();
+        assert_eq!(review.applied[0].control, Some(control), "{system}");
+    }
+}

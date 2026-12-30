@@ -23,13 +23,19 @@ pub(super) fn configure(
     profile: &Profile,
     resources: &Path,
 ) -> Result<(), ExportError> {
-    let applied = profile.apply(&request.game.enhancements).map_err(invalid)?;
+    let applied = profile.apply_to_game(&request.game.enhancements, &request.game.rom).map_err(invalid)?;
     let mut configured = core.clone();
     for option in applied.options {
         configured.pixels.retain(|p| p.key != option.key);
         configured.pixels.push(option);
     }
     app_files::stage_pixel_options(&configured, &resources.join(shipped!(CoreOptions).0))?;
+    if let Some((filename, settings)) = applied.game_settings {
+        let dir = resources.join(shipped!(Pcee2GameSettings).0);
+        fs::create_dir_all(&dir)
+            .and_then(|_| fs::write(dir.join(filename), settings))
+            .map_err(|error| ExportError::io(ErrorStage::Configure, &dir, error))?;
+    }
     if !applied.ini.is_empty() {
         let dir = resources.join(shipped!(Pcee2Settings).0);
         fs::create_dir_all(&dir)

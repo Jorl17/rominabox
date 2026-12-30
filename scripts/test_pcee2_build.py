@@ -16,6 +16,7 @@ from pathlib import Path
 
 import build_pcee2 as recipe
 import scratch
+from pcee2 import patch_groups
 
 # We link a small stand-in for the external core. No game code runs.
 PROJECT = """cmake_minimum_required(VERSION 3.16)
@@ -104,7 +105,7 @@ def main() -> None:
         if args.source:
             recipe.prepare_source(source, args.source.resolve())
             recipe.prepare_source(source, args.source.resolve())
-            assert any((source / recipe.GAME_PATCHES / "patches").glob("*.pnach"))
+            assert patch_groups.index(source / recipe.GAME_PATCHES / "patches") == patch_groups.INDEX.read_text(encoding="utf-8")
             print(f"Verified the PCEE2 source tree {recipe.TREE} and its game patches.")
         for target in args.target or recipe.CORES:
             text = "sample licence\n"

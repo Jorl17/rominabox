@@ -203,3 +203,93 @@ fn identify_the_same_boot_file_in_cd_frames_and_chd() {
         );
     }
 }
+
+#[test]
+fn patch_choices_match_the_disc_revision_and_write_only_the_selection() {
+    use crate::enhancements::{for_game, Query, Selection};
+    use crate::target::Target;
+    use serde_json::{from_value, json, to_value};
+    let root = Scratch::dir("disc-patches");
+    let rom = root.join("game.iso");
+    let mut disc = image();
+    for offset in [22 * 2048 + 33, 23 * 2048 + 20] {
+        let serial = &mut disc[offset..offset + 11];
+        assert!(serial.eq_ignore_ascii_case(b"SCES_123.45"));
+        serial.copy_from_slice(b"SCES_533.72");
+    }
+    disc[24 * 2048 + 4..24 * 2048 + 8].copy_from_slice(&(0x464C450Eu32 ^ 0xCA9AA903).to_le_bytes());
+    fs::write(&rom, &disc).unwrap();
+    let query: Query =
+        from_value(json!({"system":"ps2","rom":rom,"target":"windows","bothPlatforms":true}))
+            .unwrap();
+    let options = to_value(query.check().unwrap()).unwrap();
+    assert_eq!(
+        options["gamePatches"],
+        json!({"edition":"SCES-53372_CA9AA903","groups":["1080i Mode","480p Mode"]})
+    );
+    let choose = |name| -> Selection {
+        from_value(json!({"gamePatches":{"edition":"SCES-53372_CA9AA903","groups":[name]}}))
+            .unwrap()
+    };
+    let p = for_game("ps2", Target::WindowsX86_64).unwrap();
+    let selected = choose("480p Mode");
+    assert_eq!(
+        p.apply_to_game(&selected, &rom).unwrap().game_settings,
+        Some((
+            "SCES-53372_CA9AA903.ini".into(),
+            "[Patches]\nEnable = 480p Mode\n".into()
+        ))
+    );
+    let request: crate::enhancements::import::Request = from_value(json!({
+        "system":"ps2", "target":"windows", "rom":rom, "selection":selected,
+        "edits":"[Patches]\nDisable = 480p Mode\nEnable = 1080i Mode\nEnable = Unknown"
+    }))
+    .unwrap();
+    let review = to_value(request.review().unwrap()).unwrap();
+    assert_eq!(review["applied"].as_array().unwrap().len(), 2);
+    assert_eq!(review["skipped"].as_array().unwrap().len(), 1);
+    let mut overridden = selected.clone();
+    overridden.imported = Some(from_value(review["imported"].clone()).unwrap());
+    assert_eq!(
+        p.apply_to_game(&overridden, &rom)
+            .unwrap()
+            .game_settings
+            .unwrap()
+            .1,
+        "[Patches]\nEnable = 1080i Mode\n"
+    );
+    assert!(p.apply_to_game(&choose("Unlisted"), &rom).is_err());
+    assert!(p
+        .apply_to_game(&choose("480p Mode\n[Folders]"), &rom)
+        .is_err());
+    fs::write(&rom, image()).unwrap();
+    assert!(p.apply_to_game(&selected, &rom).is_err());
+    assert!(p.apply_to_game(&overridden, &rom).is_err());
+}
+
+#[test]
+fn imported_rendering_takes_priority_before_checking_for_conflicts() {
+    use crate::enhancements::{for_game, import::preview, Selection, Setting};
+    use crate::packaging::ExportTarget::Windows;
+    use crate::target::Target;
+    let profile = for_game("ps2", Target::WindowsX86_64).unwrap();
+    let mut settings = Selection::default();
+    settings.choices.insert(Setting::Resolution, "3".into());
+    let review = preview("ps2", Windows, &settings, &["[EmuCore/GS]\nRenderer=13"]).unwrap();
+    settings.imported = Some(review.imported);
+    assert!(profile.apply(&settings).is_err());
+    let review = preview(
+        "ps2",
+        Windows,
+        &settings,
+        &["[EmuCore/GS]\nupscale_multiplier=1"],
+    )
+    .unwrap();
+    settings.imported = Some(review.imported);
+    let options = profile.apply(&settings).unwrap().options;
+    assert!(options
+        .iter()
+        .any(|o| o.key == "pcsx2_renderer" && o.value == "software"));
+    settings.texture_pack = Some("Textures".into());
+    assert!(profile.apply(&settings).is_err());
+}

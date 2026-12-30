@@ -24,6 +24,25 @@ const FILTER: Format = Map(&[
 fn control(setting: Setting) -> Option<(&'static str, Format)> {
     use Setting::*;
     Some(match setting {
+        Renderer => (
+            "EmuCore/GS/Renderer",
+            Map(&[("-1", "auto"), ("13", "software")]),
+        ),
+        Mipmapping => ("EmuCore/GS/hw_mipmap", Switch),
+        InstantVu => ("EmuCore/Speedhacks/vu1Instant", Switch),
+        Trilinear => (
+            "EmuCore/GS/TriFilter",
+            Map(&[("-1", "auto"), ("0", "off"), ("1", "ps2"), ("2", "forced")]),
+        ),
+        HardwareDownloads => (
+            "EmuCore/GS/HWDownloadMode",
+            Map(&[
+                ("0", "accurate"),
+                ("3", "unsynchronized"),
+                ("4", "disabled"),
+            ]),
+        ),
+        DatabasePatches => ("EmuCore/EnablePatches", Boolean),
         Resolution => ("EmuCore/GS/upscale_multiplier", Factor),
         Blending => ("EmuCore/GS/accurate_blending_unit", BLEND),
         TextureFiltering => ("EmuCore/GS/filter", FILTER),
@@ -50,12 +69,6 @@ const OPTIONS: &[(&str, &str, &str, Format)] = &[
         Switch,
     ),
     (
-        "EmuCore/GS/hw_mipmap",
-        "Mipmapping",
-        "pcsx2_mipmapping",
-        Switch,
-    ),
-    (
         "EmuCore/GS/dithering_ps2",
         "Dithering",
         "pcsx2_dithering",
@@ -66,22 +79,6 @@ const OPTIONS: &[(&str, &str, &str, Format)] = &[
         "Skip duplicate frames",
         "pcsx2_skip_duplicate_frames",
         Switch,
-    ),
-    (
-        "EmuCore/GS/HWDownloadMode",
-        "Hardware downloads",
-        "pcsx2_hw_download_mode",
-        Map(&[
-            ("0", "accurate"),
-            ("3", "unsynchronized"),
-            ("4", "disabled"),
-        ]),
-    ),
-    (
-        "EmuCore/GS/TriFilter",
-        "Trilinear filtering",
-        "pcsx2_trilinear_filtering",
-        Map(&[("-1", "auto"), ("0", "off"), ("1", "ps2"), ("2", "forced")]),
     ),
     (
         "EmuCore/GS/AspectRatio",
@@ -113,12 +110,6 @@ const OPTIONS: &[(&str, &str, &str, Format)] = &[
         ]),
     ),
     (
-        "EmuCore/Speedhacks/vu1Instant",
-        "Instant VU1",
-        "pcsx2_instant_vu1",
-        Switch,
-    ),
-    (
         "EmuCore/CPU/Recompiler/EnableEE",
         "EE recompiler",
         "pcsx2_rec_ee",
@@ -147,7 +138,6 @@ const OPTIONS: &[(&str, &str, &str, Format)] = &[
 // PCEE2 accepts selected sections of PCSX2.ini. Limit each one to
 // portable emulation settings. The author chooses assets separately.
 const INI: &[(&str, &str, Format)] = &[
-    ("EmuCore/EnablePatches", "Built-in patches", Boolean),
     ("EmuCore/Speedhacks/fastCDVD", "Fast disc access", Boolean),
     ("EmuCore/Speedhacks/IntcStat", "Interrupt polling", Boolean),
     (

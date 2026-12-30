@@ -433,6 +433,10 @@ fn validate_manifest(manifest: &ProjectManifest, names: &[String]) -> Result<(),
 
 fn validate_settings(settings: &Game) -> Result<(), String> {
     validate_choices(settings)?;
+    if settings.enhancements.game_patches.is_some() || settings.enhancements.imported.is_some() {
+        crate::enhancements::for_game(&settings.system, settings.target.target())?
+            .apply_to_game(&settings.enhancements, &settings.rom)?;
+    }
     for (label, path) in [
         ("ROM", Some(&settings.rom)),
         ("icon", settings.icon.as_ref()),

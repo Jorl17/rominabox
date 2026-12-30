@@ -156,6 +156,7 @@ RIB_SHIPPED_SETTINGS(Remaps, "remaps", "remaps")
 RIB_SHIPPED_SETTINGS(Autoconfig, "autoconfig", "autoconfig")
 RIB_SHIPPED_FILES(Firmware, "firmware", "system")
 RIB_SHIPPED_FILES(Pcee2Bios, "firmware/pcsx2/bios", "system/pcsx2/bios")
+RIB_SHIPPED_FILES(Pcee2GameSettings, "defaults/pcsx2/gamesettings", "system/pcsx2/gamesettings")
 RIB_SHIPPED_FILES(Pcee2Settings, "defaults/pcsx2/inis", "system/pcsx2/inis")
 /* A PlayStation disc's PPF patch: PCSX ReARMed reads it, named after the
  * disc's serial, from the folder the player starts in, the game's data. */

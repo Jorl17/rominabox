@@ -151,6 +151,7 @@ export function SettingsImport({ options }: { options: Options }) {
       const result = await bridge.importSettings({
         system,
         target,
+        rom,
         selection: value,
         source,
         edits: kind === "text" ? (text ?? "") : undefined,

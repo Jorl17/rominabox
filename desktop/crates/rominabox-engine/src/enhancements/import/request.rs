@@ -1,4 +1,4 @@
-use super::{preview, Adapter, Preview, Selection};
+use super::{preview_for_game, Adapter, Preview, Selection};
 use crate::enhancements::{
     for_game,
     pcsx2_files::{self, GameOrigin},
@@ -18,6 +18,7 @@ pub struct Request {
     #[serde(default)]
     selection: Selection,
     source: Option<Source>,
+    rom: Option<PathBuf>,
     #[serde(default)]
     edits: String,
 }
@@ -52,6 +53,10 @@ impl Request {
         let mut origin = None;
         let mut global = None;
         let mut game = None;
+        let disc = match &self.source {
+            Some(Source::Installation { rom, .. }) => Some(rom.clone()),
+            _ => self.rom,
+        };
         match self.source {
             None => (),
             Some(Source::File { path }) if adapter == Adapter::Libretro => {
@@ -94,7 +99,13 @@ impl Request {
             .chain([&self.edits])
             .map(String::as_str)
             .collect::<Vec<_>>();
-        let preview = preview(&self.console, self.target, &self.selection, &layers)?;
+        let preview = preview_for_game(
+            &self.console,
+            self.target,
+            &self.selection,
+            &layers,
+            disc.as_deref(),
+        )?;
         Ok(Review {
             preview,
             global: global.is_some(),

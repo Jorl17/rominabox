@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import * as bridge from "./bridge";
-import { Help } from "./Help";
+import { Checkbox, Help } from "./Help";
 import "./GameOptions.css";
 
 export const gameDefaults = {
@@ -21,6 +21,7 @@ export function projectOptions<T extends typeof gameDefaults>({
   return {
     ...other,
     ...(enhancements.imported ||
+    enhancements.gamePatches ||
     enhancements.texturePack ||
     Object.keys(enhancements.choices).length
       ? { enhancements }
@@ -47,8 +48,10 @@ export function useGameOptions(
   const system = consoleId;
   const request = useMemo(
     () =>
-      system && target ? { system, target, bothPlatforms, intelMacs } : null,
-    [system, target, bothPlatforms, intelMacs],
+      system && target
+        ? { system, target, bothPlatforms, intelMacs, rom }
+        : null,
+    [system, target, bothPlatforms, intelMacs, rom],
   );
   const [reply, setReply] = useState<{
     query: typeof request;
@@ -64,7 +67,7 @@ export function useGameOptions(
     let current = true;
     const { system, target } = request;
     bridge
-      .importSettings({ system, target, selection: value })
+      .importSettings({ system, target, rom, selection: value })
       .then((review) => {
         if (current) setReviewed({ query: request, selection: value, review });
       })
@@ -99,11 +102,19 @@ export function useGameOptions(
     };
   }, [request, rom]);
   const available = reply?.query === request ? reply.options : null;
+  const selected = value.gamePatches;
+  const patchesMatch =
+    !selected ||
+    (available?.gamePatches?.edition === selected.edition &&
+      selected.groups.every((name) =>
+        available.gamePatches?.groups.includes(name),
+      ));
   const conflict =
     available &&
     (Object.keys(value.choices).some(
       (key) => !available.controls.some((c) => c.key === key),
     ) ||
+      !patchesMatch ||
       Boolean(value.texturePack && !available.textures));
   async function add(path: string) {
     if (!request) return;
@@ -135,6 +146,7 @@ export function useGameOptions(
       ...value,
       choices,
       texturePack: available.textures ? value.texturePack : undefined,
+      gamePatches: patchesMatch ? selected : undefined,
     });
   }
   return {
@@ -167,15 +179,26 @@ export function GameChoice({
     (item) => item.control === control.key,
   );
   const id = "game-option-" + control.key;
+  const matched = options.available?.matchedPatches?.[control.key];
   return (
     <div className="labeled-choice">
       <div>
         <label htmlFor={id}>{control.label}</label>{" "}
-        <Help label={"About " + control.label}>{control.help}</Help>
+        <Help label={"About " + control.label}>
+          {control.help}
+          {matched !== undefined &&
+            (matched
+              ? " This patch is available for this edition."
+              : " No matching patch was found for this edition.")}
+        </Help>
       </div>
       <select
         id={id}
-        disabled={options.checking || !!imported}
+        disabled={
+          options.checking ||
+          !!imported ||
+          (matched === false && !value.choices[control.key])
+        }
         value={
           imported?.choice ?? value.choices[control.key] ?? control.default
         }
@@ -194,6 +217,51 @@ export function GameChoice({
         ))}
       </select>
     </div>
+  );
+}
+
+function EditionPatches({ options }: { options: Options }) {
+  const { available, change, value } = options;
+  const choices = available?.gamePatches;
+  if (!choices?.groups.length) return null;
+  const selected = value.gamePatches?.groups ?? [];
+  return (
+    <details className="advanced game-options">
+      <summary>
+        <ChevronRight size={16} />
+        Patches for this edition
+      </summary>
+      <p className="hint">
+        Choose only the changes you want. Some alternatives, such as different
+        frame rates, can’t work together.
+      </p>
+      {choices.groups.map((name) => {
+        const imported = options.review?.applied.find(
+          (item) => item.patch === name,
+        );
+        return (
+          <Checkbox
+            key={name}
+            label={name}
+            checked={
+              imported ? imported.choice === "true" : selected.includes(name)
+            }
+            disabled={options.checking || !!options.conflict || !!imported}
+            onChange={(on) => {
+              const groups = on
+                ? [...selected, name]
+                : selected.filter((item) => item !== name);
+              change({
+                ...value,
+                gamePatches: groups.length
+                  ? { edition: choices.edition, groups }
+                  : undefined,
+              });
+            }}
+          />
+        );
+      })}
+    </details>
   );
 }
 
@@ -225,6 +293,7 @@ export function GameOptions({ options }: { options: Options }) {
           </details>
         );
       })}
+      <EditionPatches options={options} />
     </>
   );
 }

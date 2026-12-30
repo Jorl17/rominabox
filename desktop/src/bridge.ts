@@ -21,7 +21,9 @@ export type GameInfo = {
   warnings: string[];
 };
 export type Picture = { path: string; url: string };
+type PatchGroups = { edition: string; groups: string[] };
 export type Enhancements = {
+  gamePatches?: PatchGroups;
   choices: Record<string, string>;
   texturePack?: string;
   imported?: Imported;
@@ -31,7 +33,7 @@ export type Imported = { adapter: Adapter; values: Record<string, string> };
 export type SettingsSource =
   | { kind: "installation"; rom: string; folder?: string }
   | { kind: "file"; path: string };
-export type ImportRequest = Pick<OptionQuery, "system" | "target"> & {
+export type ImportRequest = Pick<OptionQuery, "system" | "target" | "rom"> & {
   selection: Enhancements;
   source?: SettingsSource;
   edits?: string;
@@ -44,6 +46,7 @@ export type Review = {
     key: string;
     label: string;
     value: string;
+    patch?: string;
     control?: string;
     choice?: string;
     overrides: boolean;
@@ -109,6 +112,8 @@ export type GameOption = {
   default: string;
 };
 export type Available = {
+  gamePatches?: PatchGroups;
+  matchedPatches?: Record<string, boolean>;
   controls: GameOption[];
   settingsImport: Adapter | null;
   intelMacsAvailable: boolean;
@@ -119,6 +124,7 @@ export type Available = {
   } | null;
 };
 export type OptionQuery = {
+  rom?: string;
   readonly system: string;
   target: ExportTarget;
   intelMacs: boolean;

@@ -5,6 +5,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 mod disc;
+pub(super) use disc::identify;
 #[cfg(test)]
 mod tests;
 

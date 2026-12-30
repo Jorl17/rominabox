@@ -48,11 +48,11 @@ pub(super) fn profile(target: Target) -> Profile {
     };
     let mut p = Profile {
         textures: Some(TextureAdapter::Pcee2),
+        patch_source: Some(PatchSource::Pcsx2),
         settings_import: Some(import::Adapter::Pcsx2),
         conversion: vec![DiscFormat::DvdIso, DiscFormat::CdCue],
         video: Some("glcore"),
         options: vec![
-            ("pcsx2_renderer", renderer),
             ("pcsx2_frame_limiter", "internal"),
             ("pcsx2_frame_handover", "previous"),
             ("pcsx2_rumble", "enabled"),
@@ -61,6 +61,36 @@ pub(super) fn profile(target: Target) -> Profile {
         ..Default::default()
     };
     p.detail("pcsx2_upscale_multiplier", &FACTORS[..6]);
+    p.control(Renderer, Picture, "Rendering",
+        "Automatic uses the graphics processor. Software can fix drawing problems, but needs the original resolution and no HD textures.",
+        Binding::Renderer("pcsx2_renderer", renderer), "auto", &[("auto","Automatic"),("software","Software")]);
+    p.control(Trilinear, Picture, "Trilinear filtering",
+        "Smooth transitions between levels of texture detail. Leave this on Automatic unless textures look wrong.",
+        Key("pcsx2_trilinear_filtering"),"auto",&[("auto","Automatic"),("off","Off"),("ps2","Original"),("forced","Always")]);
+    p.control(
+        Mipmapping,
+        Picture,
+        "Use smaller textures in the distance",
+        "Reduce shimmering in distant objects. Turn this off if textures disappear.",
+        Key("pcsx2_mipmapping"),
+        "enabled",
+        SWITCH,
+    );
+    p.control(DatabasePatches, Compatibility, "Built-in game patches",
+        "Apply corrections for this game from the built-in database. Additional patches for this edition are separate.",
+        Ini("EmuCore","EnablePatches"),"true",&[("true","On"),("false","Off")]);
+    p.control(
+        InstantVu,
+        Compatibility,
+        "Instant VU1",
+        "Finish graphics calculations earlier. Turn this off if a game has timing problems.",
+        Key("pcsx2_instant_vu1"),
+        "enabled",
+        SWITCH,
+    );
+    p.control(HardwareDownloads, Compatibility, "Read graphics data",
+        "Some games read back the picture to draw effects. Faster settings can cause missing effects or incorrect graphics.",
+        Key("pcsx2_hw_download_mode"),"accurate",&[("accurate","Accurate"),("unsynchronized","Without waiting"),("disabled","Off")]);
     p.control(
         Widescreen,
         Picture,

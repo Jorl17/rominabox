@@ -15,7 +15,7 @@ fn extension(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-pub(super) fn identify(path: &Path) -> Option<(String, u32)> {
+pub(in crate::enhancements) fn identify(path: &Path) -> Option<(String, u32)> {
     let image = match extension(path).as_str() {
         "m3u" | "cue" => {
             collect_for(path, Some("ps2"))

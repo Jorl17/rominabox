@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 mod discovery;
 pub mod import;
 pub use discovery::{Available, Query};
+mod patches;
+pub use patches::GamePatches;
+use patches::PatchSource;
 mod pcee2;
 mod pcsx2_files;
 pub(crate) use pcee2::ps2_bios;
@@ -37,6 +40,16 @@ pub enum Setting {
     Palette,
     Sunlight,
     Mode7Detail,
+    Language,
+    Orientation,
+    FrameBlending,
+    SecondStick,
+    Dithering,
+    Trilinear,
+    Mipmapping,
+    HardwareDownloads,
+    InstantVu,
+    DatabasePatches,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -47,11 +60,16 @@ pub struct Selection {
     pub texture_pack: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub imported: Option<import::Imported>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_patches: Option<GamePatches>,
 }
 
 impl Selection {
     pub fn is_default(&self) -> bool {
-        self.choices.is_empty() && self.texture_pack.is_none() && self.imported.is_none()
+        self.choices.is_empty()
+            && self.texture_pack.is_none()
+            && self.imported.is_none()
+            && self.game_patches.is_none()
     }
 }
 
@@ -67,6 +85,7 @@ pub enum Group {
 enum Binding {
     Option(&'static str),
     Ini(&'static str, &'static str),
+    Renderer(&'static str, &'static str),
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -109,6 +128,8 @@ pub struct Profile {
     pub conversion: Vec<DiscFormat>,
     #[serde(skip)]
     options: Vec<(&'static str, &'static str)>,
+    #[serde(skip)]
+    patch_source: Option<PatchSource>,
     #[serde(skip)]
     pub(crate) video: Option<&'static str>,
 }
@@ -159,6 +180,20 @@ impl Profile {
         );
     }
 
+    pub(crate) fn apply_to_game(
+        &self,
+        selection: &Selection,
+        rom: &Path,
+    ) -> Result<Applied, String> {
+        let mut applied = self.apply(selection)?;
+        if let Some(source) = self.patch_source {
+            applied.game_settings = source.selected(rom, selection)?;
+        } else if selection.game_patches.is_some() {
+            return Err("This game doesn’t support game patches.".into());
+        }
+        Ok(applied)
+    }
+
     /// Reject a project that asks for an unavailable setting or a value outside
     /// its declared list. Only values from the declaration reach an options file.
     pub(crate) fn apply(&self, selection: &Selection) -> Result<Applied, String> {
@@ -204,6 +239,25 @@ impl Profile {
         if let Some(imported) = &selection.imported {
             settings.extend(import::resolve(self, imported)?);
         }
+        if let Some(value) = self
+            .controls
+            .iter()
+            .find(|c| c.key == Setting::Renderer)
+            .and_then(|c| settings.get(&c.binding))
+        {
+            if value == "software"
+                && (selection.texture_pack.is_some()
+                    || self
+                        .controls
+                        .iter()
+                        .filter(|c| c.key == Setting::Resolution)
+                        .any(|c| settings.get(&c.binding).is_some_and(|v| v != c.default)))
+            {
+                return Err(
+                    "Choose Automatic rendering to use HD textures or a higher resolution.".into(),
+                );
+            }
+        }
         Ok(Applied::from_settings(settings))
     }
 }
@@ -212,6 +266,7 @@ impl Profile {
 pub(crate) struct Applied {
     pub options: Vec<PixelOption>,
     pub ini: String,
+    pub game_settings: Option<(String, String)>,
 }
 
 impl Applied {
@@ -220,6 +275,14 @@ impl Applied {
         let mut current = None;
         for (binding, value) in settings {
             match binding {
+                Binding::Renderer(key, hardware) => result.options.push(PixelOption {
+                    key: key.into(),
+                    value: if value == "auto" {
+                        hardware.to_owned()
+                    } else {
+                        value
+                    },
+                }),
                 Binding::Option(key) => result.options.push(PixelOption {
                     key: key.to_owned(),
                     value,
@@ -253,7 +316,17 @@ pub fn profile(core: &Core, target: Target) -> Profile {
         "flycast" => {
             if target == Target::MacosArm64 {
                 p.textures = Some(TextureAdapter::Flycast);
+                p.control(Precache,Group::Textures,"Load the whole pack at startup",
+                    "Can reduce pauses during play. Large packs need more memory and take longer to start.",
+                    Key("reicast_preload_custom_textures"),"disabled",SWITCH);
             }
+            p.control(Anisotropy, Group::Picture, "Anisotropic filtering",
+                "Keep roads and other surfaces clearer when viewed at an angle.",
+                Key("reicast_anisotropic_filtering"), "4",
+                &[("off","Off"),("2","2×"),("4","4×"),("8","8×"),("16","16×")]);
+            p.control(Language,Group::Compatibility,"Console language",
+                "Some games follow the language set on the console.",Key("reicast_language"),"English",
+                &[("English","English"),("French","French"),("German","German"),("Italian","Italian"),("Japanese","Japanese"),("Spanish","Spanish")]);
             p.detail(
                 "reicast_internal_resolution",
                 &[
@@ -301,11 +374,22 @@ pub fn profile(core: &Core, target: Target) -> Profile {
                 SWITCH,
             );
         }
-        "pcsx_rearmed" if target == Target::MacosArm64 => {
-            p.detail(
+        "pcsx_rearmed" => {
+            p.control(
+                Dithering,
+                Group::Picture,
+                "Dithering",
+                "Use the console’s dot pattern to soften colour transitions. Turn it off for a cleaner picture with fewer colours.",
+                Key("pcsx_rearmed_dithering"),
+                "enabled",
+                SWITCH,
+            );
+            if target == Target::MacosArm64 {
+                p.detail(
                 "pcsx_rearmed_neon_enhancement_enable",
                 &[("disabled", "Original"), ("enabled", "2× when available")],
             );
+            }
         }
         "nestopia" => p.flicker("nestopia_nospritelimit"),
         "genesis_plus_gx" => p.flicker("genesis_plus_gx_no_sprite_limit"),
@@ -336,7 +420,26 @@ pub fn profile(core: &Core, target: Target) -> Profile {
                 ("SGB", "Super Game Boy"),
             ],
         ),
-        "mgba" => p.control(
+        "beetle_cygne" | "beetle_neopop" => {
+            let key = if core.component == "beetle_cygne" { "wswan_language" } else { "ngp_language" };
+            p.control(Language,Group::Compatibility,"Console language",
+                "Some games follow the language set on the console.",Key(key),"english",
+                &[("english","English"),("japanese","Japanese")]);
+        }
+        "prosystem" => p.control(SecondStick,Group::Compatibility,"Use both sticks",
+            "Use the right stick for the second joystick in games that use two joysticks per player.",
+            Key("prosystem_gamepad_dual_stick_hack"),"disabled",SWITCH),
+        "handy" => p.control(Orientation,Group::Picture,"Screen orientation",
+            "If a game appears sideways, turn the screen to match how the handheld was held.",
+            Key("handy_rot"),"Auto",&[("Auto","Automatic"),("None","Original"),("90","90°"),("180","180°"),("270","270°")]),
+        "a5200" => p.control(FrameBlending,Group::Picture,"Blend alternating frames",
+            "Combine consecutive frames to make rapidly flashing objects look steadier.",
+            Key("a5200_mix_frames"),"disabled",&[("disabled","Off"),("mix","On")]),
+        "mgba" => {
+            p.control(FrameBlending,Group::Picture,"Reduce flashing",
+                "Blend frames only when the game alternates images to create transparency.",
+                Key("mgba_interframe_blending"),"OFF",&[("OFF","Off"),("mix_smart","On")]);
+            p.control(
             Sunlight,
             Group::Compatibility,
             "Sunlight",
@@ -356,7 +459,8 @@ pub fn profile(core: &Core, target: Target) -> Profile {
                 ("9", "9"),
                 ("10", "Full sunlight"),
             ],
-        ),
+        );
+        }
         _ => {}
     }
     if !p.controls.is_empty() {

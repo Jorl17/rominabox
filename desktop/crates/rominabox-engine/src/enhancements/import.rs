@@ -5,6 +5,7 @@ use crate::packaging::ExportTarget;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod patches;
 mod pcsx2;
 mod request;
 pub use request::{Request, Review};
@@ -58,8 +59,10 @@ pub struct Preview {
 
 #[derive(Debug, Serialize)]
 pub struct Change {
-    pub key: &'static str,
-    pub label: &'static str,
+    pub key: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
     pub value: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub control: Option<Setting>,
@@ -173,8 +176,9 @@ impl<'a> Rule<'a> {
 
     fn change(&self, selection: &Selection, value: Value) -> Change {
         let mut change = Change {
-            key: self.key,
-            label: self.label,
+            key: self.key.into(),
+            label: self.label.into(),
+            patch: None,
             value: match value.output.as_str() {
                 "true" | "enabled" => "On".into(),
                 "false" | "disabled" => "Off".into(),
@@ -214,7 +218,7 @@ impl Adapter {
                 .iter()
                 .filter_map(|control| match control.binding {
                     Binding::Option(key) => Some(Rule::control(control, key, Format::Direct)),
-                    Binding::Ini(_, _) => None,
+                    Binding::Ini(_, _) | Binding::Renderer(_, _) => None,
                 })
                 .collect(),
         }
@@ -241,7 +245,7 @@ fn checked<'a>(
             resolved.push((rule, value));
         }
     }
-    if resolved.len() != imported.values.len() {
+    if resolved.len() + imported.patches()?.len() != imported.values.len() {
         return Err(INVALID.into());
     }
     Ok(resolved)
@@ -327,7 +331,23 @@ pub fn preview(
     selection: &Selection,
     layers: &[&str],
 ) -> Result<Preview, String> {
+    preview_for_game(console, target, selection, layers, None)
+}
+
+fn preview_for_game(
+    console: &str,
+    target: ExportTarget,
+    selection: &Selection,
+    layers: &[&str],
+    rom: Option<&std::path::Path>,
+) -> Result<Preview, String> {
     let profile = for_game(console, target.target())?;
+    let patches = std::cell::LazyCell::new(|| {
+        profile
+            .patch_source
+            .zip(rom)
+            .and_then(|(source, rom)| source.choices(rom))
+    });
     let adapter = profile
         .settings_import
         .ok_or("Settings import isn't available for this game.")?;
@@ -350,6 +370,17 @@ pub fn preview(
                 });
                 continue;
             };
+            if adapter == Adapter::Pcsx2 && entry.section.eq_ignore_ascii_case("Patches") {
+                if let Some((key, value)) = patches::setting(&entry, &rules, &patches) {
+                    imported.values.insert(key, value);
+                } else {
+                    skipped.insert(Skipped {
+                        key: "Game patches",
+                        reason: "Choose a built-in patch for this edition.",
+                    });
+                }
+                continue;
+            }
             let Some(rule) = rules.iter().find(|rule| entry.matches(rule.key)) else {
                 // Unknown keys can themselves contain personal information.
                 skipped.insert(Skipped { key: "Other settings", reason: "Only supported game settings can be imported. Personal and computer settings stay here." });
@@ -365,10 +396,13 @@ pub fn preview(
             }
         }
     }
-    let applied = checked(&profile, &imported)?
+    let mut applied: Vec<_> = checked(&profile, &imported)?
         .into_iter()
         .map(|(rule, value)| rule.change(selection, value))
         .collect();
+    for item in imported.patches()? {
+        applied.push(item.change(selection));
+    }
     Ok(Preview {
         imported,
         applied,

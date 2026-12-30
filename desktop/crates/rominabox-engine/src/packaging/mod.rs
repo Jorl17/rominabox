@@ -389,7 +389,7 @@ where
                 return Err(ExportError::new(ErrorStage::Validate,
                     format!("This game isn't available for {}.",target)));
             }
-            crate::enhancements::profile(core,target).apply(&request.game.enhancements)
+            crate::enhancements::profile(core,target).apply_to_game(&request.game.enhancements, &request.game.rom)
                 .map_err(|message| ExportError::new(ErrorStage::Validate,message))?;
         }
     }

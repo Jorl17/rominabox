@@ -17,6 +17,7 @@ pub struct Query {
     both_platforms: bool,
     #[serde(default)]
     pack: Option<Pack>,
+    rom: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -33,6 +34,10 @@ pub struct Available {
     intel_macs_available: bool,
     textures: Option<Textures>,
     settings_import: Option<super::import::Adapter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    game_patches: Option<super::GamePatches>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    matched_patches: std::collections::BTreeMap<super::Setting, bool>,
 }
 
 #[derive(Serialize)]
@@ -70,6 +75,9 @@ impl Query {
             if profile.settings_import != other.settings_import || profile.controls.is_empty() {
                 profile.settings_import = None;
             }
+            if profile.patch_source != other.patch_source {
+                profile.patch_source = None;
+            }
             if profile.textures != other.textures {
                 profile.textures = None;
             }
@@ -82,7 +90,17 @@ impl Query {
         } else {
             None
         };
+        let mut game_patches = profile
+            .patch_source
+            .zip(self.rom.as_deref())
+            .and_then(|(source, rom)| source.choices(rom));
+        let matched_patches = game_patches
+            .as_mut()
+            .map(super::GamePatches::separate_controls)
+            .unwrap_or_default();
         Ok(Available {
+            game_patches,
+            matched_patches,
             controls: profile.controls,
             settings_import: profile.settings_import,
             intel_macs_available,
