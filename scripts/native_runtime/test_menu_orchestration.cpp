@@ -239,6 +239,9 @@ void design_prompt_survives_an_empty_status(const char *native_assets, const cha
       check(std::string(inspect.text("status")) == "CHOOSE A BLOCK",
             "Disc's prompt is shown while there is no status");
       host.save_accepted = false;
+      const auto saves = host.saves_started;
+      rib_menu_key(menu, RIB_KEY_START);
+      check(host.saves_started == saves, "Start on pause leaves the save slot alone");
       click_and_frame(menu, "save");
       check(std::string(inspect.text("status")) == "SAVE FAILED", "a status replaces the prompt");
       inspect.advance(6.0);
@@ -481,8 +484,7 @@ void click_captures_once(void *menu, const char *control, const char *id, const 
    frame(menu);
 }
 
-/* After a pad change the picker has one toggle listener and opens. Reset
- * restores the 3-button labels together with the 3-button picture. */
+/* Reset restores the 3-button labels together with the 3-button picture. */
 void pad_changes_and_reset_apply_together(const char *native_assets, const char *data)
 {
    const std::string assets = stage_pad_choice(native_assets, data);
@@ -513,6 +515,8 @@ void pad_changes_and_reset_apply_together(const char *native_assets, const char 
       click_captures_once(menu, "control-x", "x", "a 6-button control click starts one capture");
       click_captures_once(menu, "control-up", "up", "a control click starts one capture after a pad change");
 
+      rib_menu_key(menu, RIB_KEY_START);
+      check(view.document.has_element("control-x"), "Start in Controls preserves the chosen pad");
       click_and_frame(menu, "controls-reset");
       check(!view.document.has_element("control-x") && view.document.has_element("control-y"),
             "Reset draws the 3-button pad again");
