@@ -264,6 +264,12 @@ jobs:
         with:
           name: release-signed
           path: release
+      - name: Verify the core archives the builder downloads
+        run: |
+          tag=$(jq -er '.pcee2.tag' desktop/patched-cores.json)
+          curl -fsSL --retry 3 --create-dirs --output 'work/core-releases/pcee2-#1.zip' \
+            "https://github.com/${{ github.repository }}/releases/download/$tag/pcee2-{macos-arm64,windows-x86_64}.zip"
+          uv run --locked python scripts/pack_pcee2.py --check
       - name: Publish the version's release with the installers
         env:
           GH_TOKEN: ${{ github.token }}

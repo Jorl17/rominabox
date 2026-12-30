@@ -393,8 +393,8 @@ where
                 .map_err(|message| ExportError::new(ErrorStage::Validate,message))?;
         }
     }
-    let resolved = export_core(request, &targets)?;
-    prepare_core(request, resolved.as_ref(), &mut progress, transport)?;
+    let mut resolved = export_core(request, &targets)?;
+    prepare_core(request, resolved.as_mut(), &mut progress, transport)?;
     emit(
         &mut progress,
         ExportStage::Validate,
@@ -607,7 +607,7 @@ where
         .unwrap_or_else(|| Path::new("licenses").join(&selected_core.license_file));
     stage_legal_materials(
         &request.runtime_kit,
-        request.core_cache.as_deref(),
+        resolved.and_then(|core| core.builds.first()?.cache.as_deref()).or(request.core_cache.as_deref()),
         &resources.join("Legal"),
         selected_core,
         &licence,

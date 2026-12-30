@@ -200,8 +200,19 @@ fn a_local_build_needs_the_core_and_its_notices_on_export_and_update() {
     fs::write(&bios, bytes).unwrap();
     request.game.firmware.push(bios);
     let export = || export_game_fetching(&request, &AtomicBool::new(false), |_| {}, &NoNetwork);
-    let missing = export().unwrap_err().message;
-    assert!(missing.contains("pcee2_libretro.dylib") && !missing.contains("download"), "{missing}");
+    struct Unavailable;
+    impl Transport for Unavailable {
+        fn head(&self, url: &str) -> Result<Version, ()> {
+            panic!("unexpected update check at {url}")
+        }
+        fn get(&self, url: &str) -> Result<Response, ()> {
+            assert!(url.starts_with("https://github.com/Jorl17/rominabox/releases/download/pcee2-"));
+            assert!(url.ends_with("/pcee2-macos-arm64.zip"));
+            Err(())
+        }
+    }
+    let missing = export_game_fetching(&request, &AtomicBool::new(false), |_| {}, &Unavailable).unwrap_err().message;
+    assert!(missing.contains("could not be downloaded"), "{missing}");
 
     let binary = cache.join("cores/pcee2_libretro.dylib");
     let licence = cache.join("licenses/pcee2.txt");

@@ -69,6 +69,10 @@ pub struct Response {
 
 pub trait Transport {
     fn get(&self, url: &str) -> Result<Response, ()>;
+    /// A release asset can also be supplied by an offline mirror.
+    fn release_asset(&self, url: &str, _name: &str) -> Result<Vec<u8>, ()> {
+        self.get(url).map(|response| response.body)
+    }
     /// The headers of `url`, without its body.
     fn head(&self, url: &str) -> Result<Version, ()>;
 }
@@ -90,6 +94,14 @@ fn version_of(response: &ureq::Response) -> Version {
 }
 
 impl Transport for UreqTransport {
+    fn release_asset(&self, url: &str, name: &str) -> Result<Vec<u8>, ()> {
+        match std::env::var_os("ROMINABOX_CORE_ARCHIVES") {
+            Some(folder) => fs::read(Path::new(&folder).join(name)).map_err(|_| ()),
+            None if offline() => Err(()),
+            None => self.get(url).map(|response| response.body),
+        }
+    }
+
     fn get(&self, url: &str) -> Result<Response, ()> {
         if offline() {
             panic!("{OFFLINE_VARIABLE} is set and a core was asked of the network");
@@ -241,42 +253,7 @@ fn pins() -> PinSet {
     serde_json::from_str(include_str!("../../../core-pins.json")).expect("core pins parse")
 }
 
-/// For a locally built core we need the notices from that build. We cannot
-/// obtain them from a nightly or substitute a copy from another kit. When
-/// rebuilding a game we keep the installed binary and its archived notices.
-pub(crate) fn check_local_build(
-    component: &str,
-    target: Target,
-    directory: &Path,
-    explicit: Option<&Path>,
-) -> Result<(), String> {
-    let list = pins();
-    let Some(core) = list
-        .cores
-        .iter()
-        .find(|pin| pin.local_build && pin.component == component)
-    else {
-        return Ok(());
-    };
-    let artifact = core
-        .artifacts
-        .get(target.key())
-        .ok_or_else(|| format!("No local build of {component} is available for {target}."))?;
-    let binary = directory.join("cores").join(&artifact.filename);
-    let binary = explicit.unwrap_or(&binary);
-    let notices = directory.join("licenses").join(&core.license_file);
-    let missing = if !binary.metadata().is_ok_and(|m| m.is_file() && m.len() != 0) {
-        binary
-    } else if !fs::read_to_string(&notices).is_ok_and(|text| !text.trim().is_empty()) {
-        &notices
-    } else {
-        return Ok(());
-    };
-    Err(format!(
-        "Install the local build of {component} for {target} with its licence. The file {} is missing, empty or unreadable.",
-        missing.display()
-    ))
-}
+pub(crate) mod release;
 
 /// Fetch every pinned core for `target` into `directory`, which has the same
 /// `cores/` and `licenses/` layout as a runtime kit.

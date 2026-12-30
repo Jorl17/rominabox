@@ -27,7 +27,7 @@ The core includes the game database, fonts, shaders and [PCSX2 patches](https://
 
 ## Use the local build
 
-The builder and CLI need the patched PCEE2 core before the first PlayStation 2 export. We do not bundle it with the builder or fetch a nightly in its place. The person playing the exported game needs no separate core installation.
+The builder and CLI download the patched core for the target computer on first export. Each download contains the core and its notices. We check both SHA-256 digests against [the release pin](../desktop/patched-cores.json) before installation and on reuse. A local build in the target cache takes precedence. Keep both files together. The exported game includes everything the player needs.
 
 ### From a checkout
 
@@ -73,7 +73,7 @@ $cache = Join-Path $env:LOCALAPPDATA 'com.rominabox.desktop\core-cache'
 Get-FileHash (Join-Path $cache 'windows-x86_64\cores\pcee2_libretro.dll') -Algorithm SHA256
 ```
 
-To update an installed game with a different build of PCEE2, replace both cached files and use the core update command. We compare the prepared core with the installed one and skip the replacement when the bytes match. Updating the player alone keeps the existing core and its notices. We do not publish or check a remote release of PCEE2.
+To update an installed game with a different build of PCEE2, replace both cached files and use the core update command. We compare the prepared core with the installed one and skip the replacement when the bytes match. Updating the player alone keeps the existing core and its notices. To return to the pinned release, move the local pair out of the cache.
 
 ## Verify the build
 
@@ -89,8 +89,23 @@ uv run python scripts/test_pcee2_build.py --target windows-x86_64 \
 
 These checks do not load a core or test gameplay.
 
+## Prepare a release
+
+Build and verify both targets first. From the repository root, run
+
+```sh
+uv run python scripts/pack_pcee2.py --pin
+uv run python scripts/pack_pcee2.py --check
+```
+
+The first command writes two archives under `work/core-releases` and updates `desktop/patched-cores.json`. The second checks both archives against that file. Commit the pin before building the builder. Keep the corresponding source and notices with the release.
+
+For an offline check, set `ROMINABOX_CORE_ARCHIVES` to the absolute path of `work/core-releases` and export with an empty target cache. The builder checks the same filenames and digests as for a download. Unset the variable to use GitHub again.
+
+Publish both archives as assets of the tag printed by `--check` before shipping a builder that uses the pin. Create the release at the commit with the pin, with the latest-release flag off. The download URLs have the form `releases/download/<tag>/pcee2-<target>.zip`. A changed binary or licence needs a new pin and release. The release workflow checks both downloads before publishing installers.
+
 ## Source and notices
 
 We apply the patches in [scripts/pcee2](../scripts/pcee2/) to a [pinned PCEE2 revision](https://github.com/WizzardSK/pcee2-libretro/tree/2724c75bbb64f495753d163339048d716c07a8d2). The build uses the patched tree directly. Git HEAD still identifies the upstream base. The licence file lists the base, integration revision and exact resulting Git tree, followed by the GPL, upstream third-party notices and the notices for the linked dependencies.
 
-When updating PCEE2, regenerate the patches with `git diff --full-index -U0` between the base and integration revisions. Use `common` and `pcsx2` for `graphics.patch`, the libretro adapter for `frontend.patch`, and the tests, README and changelog for `verification.patch`. Update `BASE`, `INTEGRATION` and `TREE` in [build_pcee2.py](../scripts/build_pcee2.py). Use `git rev-parse 'HEAD^{tree}'` in the clean integration checkout for the tree ID. Check the [dependency pins and notices](../scripts/pcee2/dependencies.py) against the new upstream dependency versions. Rebuild both targets in a new directory before distributing binaries with their matching sources and notices.
+When updating PCEE2, regenerate the patches with `git diff --full-index -U0` between the base and integration revisions. Use `common` and `pcsx2` for `graphics.patch`, the libretro adapter for `frontend.patch`, and the tests, README and changelog for `verification.patch`. Update `BASE`, `INTEGRATION` and `TREE` in [build_pcee2.py](../scripts/build_pcee2.py). Use `git rev-parse 'HEAD^{tree}'` in the clean integration checkout for the tree ID. Check the [dependency pins and notices](../scripts/pcee2/dependencies.py) against the new upstream dependency versions. Regenerate the patch index with `uv run python scripts/pcee2/patch_groups.py work/pcee2/source/3rdparty/pcsx2_patches/patches`. Rebuild both targets in a new directory before distributing binaries with their matching sources and notices.

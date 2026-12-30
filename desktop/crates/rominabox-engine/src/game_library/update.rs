@@ -231,7 +231,7 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 impl Library {
-    /// Update the installed core from the local build or the newest nightly
+    /// Update the installed core from its pinned release, local build or nightly
     /// in the cache for this computer. Use the same files as a new export.
     pub fn update_core(
         &self,
@@ -247,7 +247,9 @@ impl Library {
                 .map(|&target| {
                     let artifact = core.core.artifact_for(target).ok_or_else(|| format!("We have no {target} core."))?;
                     let cache = crate::export_cores::cache_for(cache, own, target)?;
-                    crate::cores::check_local_build(&core.core.component, target, &cache, None)?;
+                    let cache = crate::cores::release::prepare(
+                        &core.core.component, target, Some(&cache), kit, None, transport, || {},
+                    )?.unwrap_or(cache);
                     Ok((target, Path::new("cores").join(artifact), cache))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
@@ -292,7 +294,9 @@ impl Library {
             return Ok(CoreUpdate::Current);
         }
         copy(&finished, &installed)?;
-        let licence = resolve_cached(kit, Some(cache), &Path::new("licenses").join(&core.core.license_file));
+        let artifact = core.core.artifact_for(targets[0]).ok_or("The game has an unknown core.")?;
+        let cache = crate::cores::release::cache(cache, &core.core.component, artifact);
+        let licence = resolve_cached(kit, Some(&cache), &Path::new("licenses").join(&core.core.license_file));
         let shipped_licence = resources.join("Legal/Licenses").join(&core.core.license_file);
         if licence.is_file() && shipped_licence.is_file() {
             copy(&licence, &shipped_licence)?;

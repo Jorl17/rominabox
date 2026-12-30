@@ -110,7 +110,7 @@ pub(super) fn shipped_cores(
 
 pub(super) fn prepare_core<F>(
     request: &ExportRequest,
-    resolved: Option<&ExportCore<'_>>,
+    resolved: Option<&mut ExportCore<'_>>,
     progress: &mut F,
     transport: &dyn crate::cores::Transport,
 ) -> Result<(), ExportError>
@@ -120,14 +120,28 @@ where
     let Some(resolved) = resolved else {
         return Ok(());
     };
-    for build in &resolved.builds {
-        crate::cores::check_local_build(
+    let mut report = |activity: &crate::export_cores::CoreActivity| {
+        progress(ExportProgress {
+            stage: ExportStage::Validate,
+            fraction: 0.01,
+            message: activity.message(),
+            cores: Some(activity.clone()),
+        })
+    };
+    for build in &mut resolved.builds {
+        let directory = crate::cores::release::prepare(
             &resolved.core.component,
             build.platform,
-            build.cache.as_deref().unwrap_or(&request.runtime_kit),
+            build.cache.as_deref(),
+            &request.runtime_kit,
             request.core.as_deref(),
+            transport,
+            || report(&crate::export_cores::CoreActivity::Fetching { downloading: 1, updating: 0 }),
         )
         .map_err(|message| ExportError::new(ErrorStage::Cores, message))?;
+        if let Some(directory) = directory {
+            build.cache = Some(directory);
+        }
     }
     // An explicit core is the one we ship, so we fetch none.
     if request.core.is_some() {
@@ -153,16 +167,7 @@ where
     }
     // We write the words in the builder, and the event contains the facts for
     // them. Neither contains a URL.
-    crate::export_cores::prepare(&wanted, transport, |activity| {
-        progress(ExportProgress {
-            stage: ExportStage::Validate,
-            // Before the first step of the export, where we report 0.02.
-            fraction: 0.01,
-            message: activity.message(),
-            cores: Some(activity.clone()),
-        })
-    })
-    .map_err(|_| {
+    crate::export_cores::prepare(&wanted, transport, report).map_err(|_| {
         ExportError::new(
             ErrorStage::Cores,
             format!(

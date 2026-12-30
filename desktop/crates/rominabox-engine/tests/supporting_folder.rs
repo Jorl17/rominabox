@@ -286,3 +286,85 @@ fn import_global_game_and_typed_settings_into_an_export() {
     }
     assert_eq!(settings.matches("EnableGameFixes").count(), 1);
 }
+
+#[test]
+fn the_wrong_core_release_cannot_supply_a_game_or_its_notice() {
+    use rominabox_engine::cores::{Response, Transport, Version};
+    use rominabox_engine::packaging::export_game_fetching;
+    use std::io::Write;
+
+    struct WrongRelease;
+    impl Transport for WrongRelease {
+        fn head(&self, url: &str) -> Result<Version, ()> {
+            panic!("unexpected nightly check at {url}")
+        }
+        fn get(&self, url: &str) -> Result<Response, ()> {
+            assert!(url.ends_with("/pcee2-windows-x86_64.zip"), "{url}");
+            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            for name in ["pcee2_libretro.dll", "pcee2.txt"] {
+                writer.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                writer.write_all(b"wrong version").unwrap();
+            }
+            Ok(Response { body: writer.finish().unwrap().into_inner(), version: Version::default() })
+        }
+    }
+
+    let root = workspace();
+    let mut request = disc_game(&root);
+    let cache = root.join("cache");
+    request.core_cache = Some(cache.clone());
+    let mut fetching = false;
+    let err = export_game_fetching(&request, &AtomicBool::new(false), |event| {
+        fetching |= event.cores.is_some();
+    }, &WrongRelease).unwrap_err();
+    assert!(fetching);
+    assert!(err.message.contains("could not be verified"), "{err:?}");
+    assert!(!cache.exists());
+}
+
+#[test]
+#[ignore = "set ROMINABOX_TEST_CORE_ARCHIVES to the directory made by pack_pcee2.py"]
+fn one_verified_download_supplies_the_windows_game_and_the_next_export() {
+    use rominabox_engine::cores::{Response, Transport, Version};
+    use rominabox_engine::packaging::export_game_fetching;
+    use std::cell::Cell;
+    use std::path::PathBuf;
+
+    struct Mirror(Cell<u32>);
+    impl Transport for Mirror {
+        fn head(&self, url: &str) -> Result<Version, ()> {
+            panic!("unexpected nightly check at {url}")
+        }
+        fn get(&self, url: &str) -> Result<Response, ()> {
+            self.0.set(self.0.get() + 1);
+            let dir = PathBuf::from(std::env::var_os("ROMINABOX_TEST_CORE_ARCHIVES").unwrap());
+            let body = fs::read(dir.join(url.rsplit('/').next().unwrap())).unwrap();
+            Ok(Response { body, version: Version::default() })
+        }
+    }
+
+    let root = workspace();
+    let mut request = disc_game(&root);
+    let cache = root.join("cache");
+    request.core_cache = Some(cache.clone());
+    let transport = Mirror(Cell::new(0));
+    let export = |request: &_| {
+        export_game_fetching(request, &AtomicBool::new(false), |_| {}, &transport).unwrap()
+    };
+    let first = export(&request);
+    let after = root.join("unpacked");
+    unpack(&first.app_path, &after);
+    let release = fs::read_dir(cache).unwrap().next().unwrap().unwrap().path();
+    let notice = release.join("licenses/pcee2.txt");
+    let resources = after.join("Resources");
+    assert!(fs::read(resources.join("game-core.dll")).unwrap() == fs::read(release.join("cores/pcee2_libretro.dll")).unwrap());
+    assert!(fs::read(resources.join("Legal/Licenses/pcee2.txt")).unwrap() == fs::read(&notice).unwrap());
+    request.game.title = "Another copy".into();
+    export(&request);
+    assert_eq!(transport.0.get(), 1);
+    fs::write(&notice, b"incomplete").unwrap();
+    request.game.title = "Repaired".into();
+    export(&request);
+    assert_eq!(transport.0.get(), 2);
+    assert!(fs::read(resources.join("Legal/Licenses/pcee2.txt")).unwrap() == fs::read(notice).unwrap());
+}

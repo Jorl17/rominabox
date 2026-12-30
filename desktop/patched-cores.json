@@ -1,0 +1,15 @@
+{
+  "pcee2": {
+    "tag": "pcee2-c083c05384a1b888",
+    "targets": {
+      "macos-arm64": {
+        "binary": "4afadaa6a740695346e584f64fe46dcb8e9156fd28649aae3bdffec3c277a821",
+        "notice": "cc6e773291077f01384d0c3072be8a3d959c2a8021c3c89a15308456636d06b4"
+      },
+      "windows-x86_64": {
+        "binary": "7242558b8bb6bc5d5031d1bb52b80874d5ec2cb074ffccc359ca6127a5540e90",
+        "notice": "7495112201c606c6f229a43b3cdbddfb3c4f740da0cd94f992a5b39974455a7c"
+      }
+    }
+  }
+}
