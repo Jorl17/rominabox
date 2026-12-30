@@ -546,7 +546,11 @@ fn use_a_core_profile_and_hide_driver_messages_in_a_mac_gamecube_export() {
     disc[..6].copy_from_slice(b"GAME01");
     disc[28..32].copy_from_slice(&[0xC2, 0x33, 0x9F, 0x3D]);
     fs::write(&request.game.rom, disc).unwrap();
-    fs::write(request.runtime_kit.join("cores/dolphin_libretro.dylib"), b"core").unwrap();
+    fs::write(
+        request.runtime_kit.join("cores/dolphin_libretro.dylib"),
+        b"core",
+    )
+    .unwrap();
     fs::write(request.runtime_kit.join("licenses/dolphin.txt"), "Dolphin").unwrap();
 
     let result =
@@ -554,10 +558,16 @@ fn use_a_core_profile_and_hide_driver_messages_in_a_mac_gamecube_export() {
             .unwrap();
     let resources = result.app_path.join("Contents/Resources");
     let plan = fs::read_to_string(resources.join("launch.plan")).unwrap();
-    assert_eq!(config_value(&embedded_runtime_config(&plan), "video_driver"), Some("glcore"));
+    assert_eq!(
+        config_value(&embedded_runtime_config(&plan), "video_driver"),
+        Some("glcore")
+    );
     let options = fs::read_to_string(resources.join("core-options/dolphin-emu/dolphin-emu.opt"))
         .unwrap_or_default();
-    assert_eq!(config_value(&options, "dolphin_osd_enabled"), Some("disabled"));
+    assert_eq!(
+        config_value(&options, "dolphin_osd_enabled"),
+        Some("disabled")
+    );
 }
 
 /// In the OpenGL 2.1 context of RetroArch's OpenGL driver on a Mac, GLSL
