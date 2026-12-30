@@ -86,6 +86,7 @@ export function splitDrop(paths: string[]): Promise<Dropped> {
   );
 }
 export type Dropped = {
+  firmware: string[];
   rom: string | null;
   added: string[];
   texturePack: string | null;
@@ -438,7 +439,9 @@ export const FirmwareNoticeKind = {
   Required: "required",
   Duplicate: "duplicate",
   Unmatched: "unmatched",
+  Incompatible: "incompatible",
   Optional: "optional",
+  Recommended: "recommended",
   Ready: "ready",
 } as const;
 export type FirmwareNoticeKind =

@@ -159,6 +159,10 @@ Sega CD declares firmware. `minimum` is the number of `acceptedNames` that the a
 
 A `minimum` of 0 means that the console can start without a file. PlayStation has 0, because its core includes a BIOS, and PC Engine CD and Sega CD have 1, because theirs do not. At export and in the builder we both use `assess_firmware`, the `firmware` command, so neither decides from `minimum` alone.
 
+A core can declare its own `firmware` groups in its component file. The catalog combines the preferred core’s groups with the console’s. A group uses its `acceptedNames` by default. An `adapter` selects content recognition and the destination inside the game's system directory. The same adapter handles drops, the BIOS picker and export. Dolphin’s `dolphin` adapter recognizes a GameCube IPL and places it under `dolphin-emu/Sys/GC` for the system fonts.
+
+For PlayStation 2, the `ps2-bios` group recognizes a BIOS by its ROM directory and version record. Its minimum of 1 applies to the exported game. With no file selected, export downloads the newest stable OpenPS2BIOS release containing the matching `OpenPS2BIOS-<version>.bin` and verifies its SHA-256 digest. The project keeps the automatic choice for the next export. A supplied BIOS skips this download.
+
 ## Support intent
 
 `support` is the intent for a target triple. It is not a report of which files happen to be on disk, and we never rewrite it when loading.

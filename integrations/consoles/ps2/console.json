@@ -53,13 +53,5 @@
       "crt-easymode"
     ]
   },
-  "presentationOrder": 14,
-  "firmware": [
-    {
-      "id": "ps2-bios",
-      "acceptedNames": [],
-      "minimum": 1,
-      "help": "Choose a PlayStation 2 BIOS copied from your console."
-    }
-  ]
+  "presentationOrder": 14
 }

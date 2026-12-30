@@ -3,7 +3,7 @@
 //! `Mac/<title>.app` and `Windows/<title>.exe`. In the zip, the Mac programs
 //! stay executable on whichever system we make it (`archive`).
 
-use super::{archive, emit, export_game, ErrorStage, ExportError, ExportProgress, ExportRequest, ExportResult};
+use super::{archive, emit, export_with_firmware, ErrorStage, ExportError, ExportProgress, ExportRequest, ExportResult};
 use super::{ExportStage, ExportTarget, OwnedStaging};
 use crate::target::Target;
 use std::fs;
@@ -36,6 +36,7 @@ pub fn export_for_both<F: FnMut(ExportProgress)>(
     // We give each game a share of the progress, and the rest to the zip.
     let share = 0.47;
     let mut supporting_folder = None;
+    let mut firmware = None;
     for (index, (platform, folder)) in PLATFORMS.into_iter().enumerate() {
         let mut game = request.clone();
         game.runtime_kit = kit_for(&platform).map_err(|message| ExportError::new(ErrorStage::Refused, message))?;
@@ -46,13 +47,13 @@ pub fn export_for_both<F: FnMut(ExportProgress)>(
         game.replace = false;
         game.zip = Some(false);
         let start = share * index as f32;
-        let made = export_game(&game, cancelled, |event| {
+        let made = export_with_firmware(&game, cancelled, |event| {
             progress(ExportProgress {
                 fraction: start + share * event.fraction,
                 message: format!("{folder}: {}", event.message),
                 ..event
             })
-        })?;
+        }, &crate::cores::UreqTransport, &mut firmware)?;
         runtime_bytes += made.runtime_bytes;
         content_bytes = made.content_bytes;
         supporting_folder = supporting_folder.or(made.supporting_folder);

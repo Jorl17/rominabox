@@ -1,4 +1,5 @@
 import {
+  ArrowLeft,
   CloudDownload,
   Cpu,
   LoaderCircle,
@@ -59,7 +60,8 @@ function appState(game: bridge.InstalledGame): string {
 /** The games on this computer, with their saves, states and settings. Here
  * a person exports them to one zip, imports a backup and removes the data of
  * a game whose app is gone. */
-export function GameData() {
+export function GameData({ onBack }: { onBack: () => void }) {
+  const title = useRef<HTMLHeadingElement>(null);
   const [games, setGames] = useState<bridge.InstalledGame[] | null>(null);
   const [icons, setIcons] = useState<Record<string, string>>({});
   // The icons we asked for, so we ask for each once.
@@ -71,8 +73,14 @@ export function GameData() {
 
   // While the section is open we hide the builder's steps beneath it.
   useEffect(() => {
+    const previous = document.activeElement;
     document.body.classList.add("game-data-open");
-    return () => document.body.classList.remove("game-data-open");
+    title.current?.focus();
+    return () => {
+      document.body.classList.remove("game-data-open");
+      if (previous instanceof HTMLElement)
+        previous.focus({ preventScroll: true });
+    };
   }, []);
 
   const refresh = useCallback(async () => {
@@ -203,13 +211,23 @@ export function GameData() {
   return (
     <section className="game-data" aria-labelledby="game-data-title">
       <div className="heading-row">
-        <h1 id="game-data-title">
-          Installed games
-          <Help label="About installed games">
-            The games on this computer and their data (saves, states, settings,
-            etc.). To appear, a game has to have been started at least once.
-          </Help>
-        </h1>
+        <div className="game-data-title">
+          <IconButton
+            label="Back to builder"
+            tip="Back to builder"
+            onClick={onBack}
+          >
+            <ArrowLeft size={17} />
+          </IconButton>
+          <h1 id="game-data-title" ref={title} tabIndex={-1}>
+            Installed games
+            <Help label="About installed games">
+              The games on this computer and their data (saves, states,
+              settings, etc.). To appear, a game has to have been started at
+              least once.
+            </Help>
+          </h1>
+        </div>
         <div className="game-data-actions">
           <button className="secondary" disabled={busy} onClick={importBackup}>
             Import

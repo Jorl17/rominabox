@@ -88,6 +88,12 @@
   },
   "data": [
     {
+      "name": "openps2bios", "title": "OpenPS2BIOS", "licence": "MIT",
+      "version": "0.8", "source": "https://github.com/TamaribaEmu/OpenPS2BIOS",
+      "usedBy": "PlayStation 2 games exported without a supplied BIOS",
+      "texts": [{"url": "https://raw.githubusercontent.com/TamaribaEmu/OpenPS2BIOS/v{version}/LICENSE"}]
+    },
+    {
       "name": "retroarch-joypad-autoconfig", "title": "retroarch-joypad-autoconfig", "licence": "MIT", "pin": "joypad", "inGames": true,
       "usedBy": "the controller profiles in every exported game",
       "texts": [{"member": "COPYING"}]

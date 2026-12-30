@@ -9,9 +9,14 @@ import { GameData } from "./GameData";
  * builder and the Installed games section, and About. The About dialog is outside
  * the band so it does not have the colours of the band. We show the section
  * after the band, in place of the builder's steps. */
-export function AppHeader() {
+export function AppHeader({
+  gameData,
+  setGameData,
+}: {
+  gameData: boolean;
+  setGameData: (open: boolean) => void;
+}) {
   const [about, setAbout] = useState(false);
-  const [gameData, setGameData] = useState(false);
   // About in the macOS menu bar opens the same dialog.
   useEffect(() => {
     if (!native) return;
@@ -47,7 +52,7 @@ export function AppHeader() {
           </button>
         </div>
       </header>
-      {gameData && <GameData />}
+      {gameData && <GameData onBack={() => setGameData(false)} />}
       {about && <AboutDialog onClose={() => setAbout(false)} />}
     </>
   );

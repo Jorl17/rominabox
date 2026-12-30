@@ -81,20 +81,13 @@ pub fn compatibility_registries(catalog: &Catalog) -> Result<Vec<(&'static str, 
             })
             .collect();
         system.insert("cores".into(), Value::Array(cores));
-        if !console.firmware.is_empty() {
-            let firmware: Vec<Value> = console
-                .firmware
-                .iter()
-                .map(|group| {
-                    json!({
-                        "id": group.id,
-                        "acceptedNames": group.accepted_names,
-                        "minimum": group.minimum,
-                        "help": group.help,
-                    })
-                })
-                .collect();
-            system.insert("firmware".into(), Value::Array(firmware));
+        // The builder selects the first core in declaration order.
+        let mut firmware = console.firmware.clone();
+        if let Some(core) = console.cores.first().and_then(|binding| catalog.component(&binding.component)) {
+            firmware.extend_from_slice(&core.firmware);
+        }
+        if !firmware.is_empty() {
+            system.insert("firmware".into(), json!(firmware));
         }
         system.insert(
             "controllerProfile".into(),

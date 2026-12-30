@@ -337,7 +337,21 @@ fn fill_game(
     };
     let paths = std::iter::once(rom).chain(stated_files.added).collect::<Vec<_>>();
     let drop = crate::content::split_drop(&paths)?;
-    let rom = drop.rom.ok_or("Choose the game for this HD texture pack.")?;
+    let rom = drop.rom.ok_or(if drop.firmware.is_empty() {
+        "Choose the game for this HD texture pack."
+    } else {
+        "Choose the game for this BIOS."
+    })?;
+    if !drop.firmware.is_empty() {
+        let files = request.entry("firmware").or_insert_with(|| json!([]))
+            .as_array_mut().ok_or("firmware must be a list of files.")?;
+        for path in drop.firmware {
+            let item = json!(path);
+            if !files.contains(&item) {
+                files.push(item);
+            }
+        }
+    }
     stated_files.added = drop.added;
     let (rom, files) = crate::content::dropped_game(&rom, &stated_files)?;
     request.insert("rom".into(), json!(rom));

@@ -13,6 +13,15 @@
     "spdx": "GPL-2.0-or-later",
     "file": "dolphin.txt"
   },
+  "firmware": [
+    {
+      "id": "gamecube-ipl",
+      "adapter": "dolphin",
+      "acceptedNames": [],
+      "minimum": 0,
+      "help": "Most GameCube games work without a BIOS. Add a GameCube BIOS for games that need the original system fonts."
+    }
+  ],
   "capabilities": [],
   "provenance": {
     "origin": "libretro-buildbot",

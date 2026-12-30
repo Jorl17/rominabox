@@ -8,7 +8,6 @@ import {
   LoaderCircle,
   Plus,
   Save,
-  TriangleAlert,
 } from "lucide-react";
 import { SYSTEMS, formatBytes, inspectRom } from "./inspection";
 import * as bridge from "./bridge";
@@ -34,7 +33,7 @@ import { VideoOptions } from "./VideoOptions";
 import { MoreBelow } from "./MoreBelow";
 import { filesThatTravel } from "./travelingFiles";
 import { ExportChoices, type Platform } from "./ExportChoices";
-import { FirmwarePicker } from "./FirmwarePicker";
+import { FirmwarePicker, FirmwareStatus } from "./FirmwarePicker";
 import { BackgroundPicker } from "./BackgroundPicker";
 import { OpeningStep } from "./OpeningStep";
 import { TexturePack } from "./TexturePack";
@@ -83,11 +82,13 @@ const defaults = {
 export type Draft = typeof defaults;
 
 export function App() {
+  const [gameData, setGameData] = useState(false);
   const [step, setStep] = useState(0);
   const [host, setHost] = useState<bridge.ExportTarget | null>(null);
   const [platform, setPlatform] = useState<Platform | null>(null);
   const exportTarget = platform === "both" ? host : (platform ?? host);
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [pendingBios, setPendingBios] = useState<string[]>([]);
   const [pendingPack, setPendingPack] = useState<string | null>(null);
   const [info, setInfo] = useState<bridge.GameInfo | null>(null);
   const [traveling, setTraveling] = useState<string[]>([]);
@@ -226,7 +227,7 @@ export function App() {
     setBug(reason instanceof bridge.ExportBug ? reason : null);
     setError(message);
   }
-  function choose(value: Selection) {
+  function choose(value: Selection, bios = pendingBios) {
     if (busy === "export") return;
     generation.current++;
     imageGeneration.current.icon++;
@@ -236,7 +237,8 @@ export function App() {
     setTraveling([]);
     setDraft(newDraft);
     setControls(emptyControls());
-    setFirmware([]);
+    setFirmware(bios);
+    setPendingBios([]);
     setIcon(null);
     setBackground(null);
     setError("");
@@ -252,14 +254,29 @@ export function App() {
     void options.add(pendingPack);
   }, [pendingPack, busy, step, info, options.request]);
 
+  function addBios(paths: string[]) {
+    setFirmware((current) => [...new Set([...current, ...paths])]);
+  }
   async function chooseFiles(paths: string[]) {
-    const { rom, added, texturePack } = await bridge.splitDrop(paths);
+    const {
+      rom,
+      added,
+      texturePack,
+      firmware: bios,
+    } = await bridge.splitDrop(paths);
     if (texturePack) {
       setError("");
       setPendingPack(texturePack);
     }
-    if (rom) choose({ path: rom, name: baseName(rom), added });
-    else if (info) setStep(1);
+    const selected = [...new Set([...pendingBios, ...bios])];
+    if (rom) choose({ path: rom, name: baseName(rom), added }, selected);
+    else if (info) {
+      addBios(selected);
+      setStep(1);
+    } else {
+      setError("");
+      setPendingBios(selected);
+    }
   }
   function browserChoose(files: FileList | null) {
     if (!files?.length) return;
@@ -493,6 +510,7 @@ export function App() {
       const loaded = await bridge.openProject(path);
       const settings = loaded.settings;
       setPendingPack(null);
+      setPendingBios([]);
       generation.current++;
       imageGeneration.current.icon++;
       imageGeneration.current.background++;
@@ -600,9 +618,10 @@ export function App() {
       const request = generation.current;
       bridge
         .splitDrop(paths)
-        .then(({ texturePack }) => {
+        .then(({ texturePack, firmware: bios }) => {
           if (request !== generation.current) return;
-          if (texturePack) setPendingPack(texturePack);
+          if (bios.length) addBios(bios);
+          else if (texturePack) setPendingPack(texturePack);
           else if (target === "icon") return loadPicture(target, paths[0]);
           else fail("To include this file with the game, choose Add files…");
         })
@@ -786,24 +805,11 @@ export function App() {
   const systemName = systemDefinition?.name || "Choose a console";
 
   const requirements = systemDefinition?.firmware || [];
-  const asksFirmware = requirements.length > 0;
+  const asksFirmware = requirements.length > 0 || firmware.length > 0;
   const firmwareBlocked =
     asksFirmware && firmwareAssessment?.canContinue !== true;
-  // We describe an optional BIOS in the help of the button, not on the page.
-  const { Unmatched, Optional } = bridge.FirmwareNoticeKind;
-  const firmwareNotices = (firmwareAssessment?.notices ?? []).filter(
-    (notice) => notice.kind !== Unmatched && notice.kind !== Optional,
-  );
-  const optionalHelp = firmwareAssessment?.notices.find(
-    (notice) => notice.kind === Optional,
-  )?.text;
-  const firmwareStops = (firmwareAssessment?.notices ?? []).some(
-    (notice) =>
-      notice.kind === bridge.FirmwareNoticeKind.Required ||
-      notice.kind === bridge.FirmwareNoticeKind.Duplicate,
-  );
   useEffect(() => {
-    if (!systemDefinition || requirements.length === 0) {
+    if (!systemDefinition || !asksFirmware) {
       setFirmwareAssessment(null);
       return;
     }
@@ -846,7 +852,7 @@ export function App() {
   };
   return (
     <div className="app-shell">
-      <AppHeader />
+      <AppHeader gameData={gameData} setGameData={setGameData} />
       <main>
         <nav className="steps" aria-label="Progress">
           {steps.map((name, i) => (
@@ -875,11 +881,21 @@ export function App() {
         <section key={step} ref={stepArea} className={`screen screen-${step}`}>
           {step === 0 ? (
             <>
-              <h1 ref={heading} tabIndex={-1}>
-                Choose a game
-              </h1>
+              <div className="opening-heading">
+                <h1 ref={heading} tabIndex={-1}>
+                  Choose a game
+                </h1>
+                <span>or</span>
+                <button className="secondary" onClick={() => setGameData(true)}>
+                  View installed games
+                </button>
+              </div>
               <OpeningStep
                 selection={selection}
+                pendingBios={pendingBios}
+                removeBios={(path) =>
+                  setPendingBios(pendingBios.filter((file) => file !== path))
+                }
                 pendingPack={pendingPack}
                 removePack={() => setPendingPack(null)}
                 busy={busy}
@@ -901,31 +917,12 @@ export function App() {
                 <h1 ref={heading} tabIndex={-1}>
                   Game details
                 </h1>
-                {info && validDetails && !firmwareBlocked && (
-                  <span className="ready">
-                    <Check size={17} />
-                    Ready to go
-                  </span>
-                )}
-                {/* We disable Next while a console requires a BIOS that the
-                    author has not added, and while the check for a BIOS is
-                    still running. We show different text for the two states,
-                    because a console whose BIOS is optional must not look as
-                    if it were missing one. */}
-                {info && validDetails && firmwareBlocked && (
-                  <span className="waiting" role="status">
-                    {firmwareAssessment === null ? (
-                      <>
-                        <LoaderCircle size={17} className="spin" />
-                        Checking what {systemName} needs
-                      </>
-                    ) : (
-                      <>
-                        <TriangleAlert size={17} />
-                        {systemName} needs a BIOS file
-                      </>
-                    )}
-                  </span>
+                {info && validDetails && (
+                  <FirmwareStatus
+                    systemName={systemName}
+                    blocked={firmwareBlocked}
+                    assessment={firmwareAssessment}
+                  />
                 )}
               </div>
               {busy === "inspect" ? (
@@ -1042,35 +1039,13 @@ export function App() {
                     </div>
                   </div>
                   {asksFirmware && (
-                    <div
-                      className={
-                        firmwareStops
-                          ? "firmware-required"
-                          : "firmware-optional"
-                      }
-                    >
-                      {firmwareNotices.map((notice) => (
-                        <p
-                          className="firmware-status"
-                          key={notice.kind + notice.text}
-                          role={
-                            notice.kind === bridge.FirmwareNoticeKind.Required
-                              ? "alert"
-                              : "status"
-                          }
-                        >
-                          {notice.text}
-                        </p>
-                      ))}
-                      <FirmwarePicker
-                        files={firmware}
-                        onChange={setFirmware}
-                        blocked={firmwareBlocked}
-                        assessment={firmwareAssessment}
-                        optionalHelp={optionalHelp}
-                        onError={fail}
-                      />
-                    </div>
+                    <FirmwarePicker
+                      files={firmware}
+                      onChange={setFirmware}
+                      blocked={firmwareBlocked}
+                      assessment={firmwareAssessment}
+                      onError={fail}
+                    />
                   )}
                   <TexturePack options={options} />
                   <details className="advanced">
@@ -1087,7 +1062,11 @@ export function App() {
                       {info.filename}
                       {info.size > 0 ? ` · ${formatBytes(info.size)}` : ""}
                     </p>
-                    <AddGameFiles {...filesProps} options={options} />
+                    <AddGameFiles
+                      {...filesProps}
+                      options={options}
+                      addBios={addBios}
+                    />
                   </details>
                 </>
               ) : (

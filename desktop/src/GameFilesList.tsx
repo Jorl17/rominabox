@@ -20,13 +20,15 @@ function kind(role: bridge.FileRole): string {
 }
 
 /** How to add files to the game in More details: the file picker of the app. */
-export function AddGameFiles(props: FilesProps & { options: Options }) {
+export function AddGameFiles(
+  props: FilesProps & { options: Options; addBios: (files: string[]) => void },
+) {
   if (!bridge.native || !props.entry) return null;
   async function add() {
     try {
       const picked = await bridge.pickGameFiles();
       if (!picked.length) return;
-      const { added, texturePack } = await bridge.splitDrop([
+      const { added, texturePack, firmware } = await bridge.splitDrop([
         props.entry,
         ...picked,
       ]);
@@ -35,6 +37,7 @@ export function AddGameFiles(props: FilesProps & { options: Options }) {
           ...props.files,
           added: [...props.files.added, ...added],
         });
+      if (firmware.length) props.addBios(firmware);
       if (texturePack) await props.options.add(texturePack);
     } catch (error) {
       props.onError(error);

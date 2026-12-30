@@ -230,7 +230,9 @@ pub(super) fn stage_bundled_autoconfig(runtime_kit: &Path, destination: &Path) -
     copy_optional_tree(&source, destination)
 }
 
-pub(super) fn stage_firmware(request: &ExportRequest, destination: &Path) -> Result<(), ExportError> {
+pub(super) fn stage_firmware(
+    request: &ExportRequest, destination: &Path, download: Option<&super::firmware::Download>,
+) -> Result<Vec<String>, ExportError> {
     fs::create_dir_all(destination)
         .map_err(|error| ExportError::io(ErrorStage::Stage, destination, error))?;
     let system = crate::systems::find(&request.game.system).ok_or_else(|| {
@@ -239,6 +241,10 @@ pub(super) fn stage_firmware(request: &ExportRequest, destination: &Path) -> Res
             format!("unsupported system: {}", request.game.system),
         )
     })?;
+    let mut names = Vec::new();
+    if let Some(bios) = download {
+        names.push(bios.write(destination)?);
+    }
     for source in &request.game.firmware {
         let name = firmware_destination_name(source, system).ok_or_else(|| {
             ExportError::new(
@@ -246,9 +252,10 @@ pub(super) fn stage_firmware(request: &ExportRequest, destination: &Path) -> Res
                 format!("firmware has no filename: {}", source.display()),
             )
         })?;
-        copy_file(source, &destination.join(name))?;
+        copy_file(source, &destination.join(&name))?;
+        names.push(name);
     }
-    Ok(())
+    Ok(names)
 }
 
 pub(super) fn firmware_destination_name(source: &Path, system: &crate::systems::System) -> Option<String> {

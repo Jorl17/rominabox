@@ -11,6 +11,7 @@ use super::{same_file, textures};
 pub struct DropSelection {
     pub rom: Option<PathBuf>,
     pub added: Vec<PathBuf>,
+    pub firmware: Vec<PathBuf>,
     pub texture_pack: Option<PathBuf>,
 }
 
@@ -31,7 +32,11 @@ pub fn split_drop(paths: &[PathBuf]) -> Result<DropSelection, String> {
     }
     let mut drop = DropSelection::default();
     for path in paths {
-        if textures::looks_like_pack(path)? {
+        if crate::systems::is_firmware(path) {
+            if !drop.firmware.iter().any(|file| same_file(file, path)) {
+                drop.firmware.push(path.clone());
+            }
+        } else if textures::looks_like_pack(path)? {
             if let Some(pack) = &drop.texture_pack {
                 if !same_file(pack, path) {
                     return Err("Choose one HD texture pack at a time.".into());
@@ -44,7 +49,7 @@ pub fn split_drop(paths: &[PathBuf]) -> Result<DropSelection, String> {
         }
     }
     if !drop.added.is_empty() {
-        let index = if drop.texture_pack.as_ref() == paths.first() {
+        let index = if drop.texture_pack.is_some() || !drop.firmware.is_empty() {
             drop.added
                 .iter()
                 .position(|path| game_candidate(path) || path.is_dir())

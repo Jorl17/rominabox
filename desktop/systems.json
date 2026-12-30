@@ -759,6 +759,15 @@
           "libraryName": "dolphin-emu"
         }
       ],
+      "firmware": [
+        {
+          "id": "gamecube-ipl",
+          "acceptedNames": [],
+          "minimum": 0,
+          "help": "Most GameCube games work without a BIOS. Add a GameCube BIOS for games that need the original system fonts.",
+          "adapter": "dolphin"
+        }
+      ],
       "controllerProfile": "gamecube",
       "category": "disc",
       "recommendedFilters": {
@@ -824,7 +833,10 @@
           "id": "ps2-bios",
           "acceptedNames": [],
           "minimum": 1,
-          "help": "Choose a PlayStation 2 BIOS copied from your console."
+          "help": "If you don’t add a BIOS, we’ll download one from the OpenPS2BIOS project when you export. A real PS2 BIOS is recommended for better game compatibility.",
+          "adapter": "pcsx2",
+          "fallback": "openPs2Bios",
+          "recommendation": "Provide a real PS2 BIOS file for increased compatibility."
         }
       ],
       "controllerProfile": "ps2",

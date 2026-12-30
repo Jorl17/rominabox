@@ -67,6 +67,9 @@ fn estimate(request: &ExportRequest, limit: u64) -> Result<bool, String> {
     // Allow for the menu, generated icons, notices, config and recipe
     // without rendering the design or preparing any artwork.
     budget.reserve(16 << 20, 0);
+    if crate::systems::find(&game.system).and_then(|s| s.automatic_firmware(&game.firmware)).is_some() {
+        budget.reserve(super::firmware::MAX_BYTES, 64);
+    }
     for path in game
         .firmware
         .iter()

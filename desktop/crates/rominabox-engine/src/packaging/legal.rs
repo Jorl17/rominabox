@@ -50,6 +50,9 @@ pub fn game_rows(runtime_kit: &Path, core: &crate::systems::Core, fonts: &[Strin
 /// without a file when the kit has no text for it.
 pub fn copy_entries(runtime_kit: &Path, licenses: &Path, rows: &mut [Row]) -> Result<(), ExportError> {
     for row in rows.iter_mut().filter(|row| row.group != Group::Cores && !row.file.is_empty()) {
+        if super::firmware::write_licence(licenses, row)? {
+            continue;
+        }
         let source = crate::licences::entry(&runtime_kit.join("licenses"), &row.file)
             .map_err(|message| ExportError::new(ErrorStage::Stage, message))?;
         if !source.is_file() {

@@ -7,6 +7,9 @@ pub(crate) fn ps2_bios(path: &Path) -> bool {
     let Ok(file) = std::fs::File::open(path) else {
         return false;
     };
+    if !matches!(file.metadata().map(|m| m.len()), Ok(4194304 | 8388608)) {
+        return false;
+    }
     let mut image = Vec::new();
     if file.take((8 << 20) + 1).read_to_end(&mut image).is_err()
         || !matches!(image.len(), 4194304 | 8388608)

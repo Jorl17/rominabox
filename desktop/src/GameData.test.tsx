@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as bridge from "./bridge";
@@ -103,7 +103,7 @@ afterEach(() => {
 });
 
 async function shown() {
-  await act(async () => root.render(<GameData />));
+  await act(async () => root.render(<GameData onBack={() => {}} />));
 }
 function button(name: string): HTMLButtonElement {
   const found = [...document.querySelectorAll("button")].find(
@@ -391,7 +391,11 @@ describe("the Installed games section", () => {
   });
 
   it("opens from the header in place of the builder, and closes again", async () => {
-    await act(async () => root.render(<AppHeader />));
+    function Header() {
+      const [gameData, setGameData] = useState(false);
+      return <AppHeader gameData={gameData} setGameData={setGameData} />;
+    }
+    await act(async () => root.render(<Header />));
     expect(container.querySelector(".game-data")).toBeNull();
     await click(button("Installed games"));
     expect(container.querySelector(".game-data")).not.toBeNull();

@@ -142,7 +142,7 @@ it("reviews global and matching game settings before overrides and restores earl
       'input[type="file"]',
       Object.assign(new File([""], "disc.iso"), { path }),
     );
-    await waitForText("Choose BIOS files");
+    await waitForText("Add BIOS files (optional)");
     await selectFile("input[data-firmware]", new File([""], firmware));
     await waitForText("Ready to go");
     const section = await gameSettings();

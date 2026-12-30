@@ -23,7 +23,7 @@ For the full list of features, see [rominabox.app](https://www.rominabox.app).
 
 On the **Menu** step, open **Advanced** to change how a game looks or plays. The choices depend on the console and the computers you want to play on. You can leave them alone.
 
-For PlayStation 2, choose the BIOS you copied from your console. You can make games for Windows x64 and Macs with Apple silicon. To sharpen 3D graphics, try a higher **Internal Resolution** under **Game graphics**. Check **Patches for this edition** for other changes available for your copy of the game.
+For better compatibility, drop a PS2 BIOS file along with your game. If you skip it, the builder downloads [OpenPS2BIOS](https://github.com/TamaribaEmu/OpenPS2BIOS) when you export. You can make games for Windows x64 and Macs with Apple silicon. To sharpen 3D graphics, try a higher **Internal Resolution** under **Game graphics**. Check **Patches for this edition** for other changes available for your copy of the game.
 
 Drop an HD texture pack with the game, or choose one under **HD texture pack** on the **Details** step. For PCSX2 packs, use a folder or a ZIP without a password and keep the original PNG or DDS names. You can also drop an Android pack for ARMSX2 (`.tar.zst`). We convert it automatically on export. If both versions are available, use the PCSX2 pack for the best image quality.
 

@@ -3862,6 +3862,15 @@
  },
  {
   "group": "data",
+  "name": "openps2bios",
+  "title": "OpenPS2BIOS",
+  "version": "0.8",
+  "licence": "MIT",
+  "usedBy": "PlayStation 2 games exported without a supplied BIOS",
+  "file": "data/openps2bios.txt"
+ },
+ {
+  "group": "data",
   "name": "retroarch-joypad-autoconfig",
   "title": "retroarch-joypad-autoconfig",
   "version": "1c6d74cef79b56a3a5dc283b1b0b2e4af73376ff",

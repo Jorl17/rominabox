@@ -7,6 +7,8 @@ import { baseName } from "./shaderFiles";
 
 type OpeningProps = {
   selection: { name: string; size?: number } | null;
+  pendingBios: string[];
+  removeBios: (path: string) => void;
   pendingPack: string | null;
   removePack: () => void;
   busy: string | null;
@@ -21,6 +23,8 @@ type OpeningProps = {
 
 export function OpeningStep({
   selection,
+  pendingBios,
+  removeBios,
   pendingPack,
   removePack,
   busy,
@@ -53,6 +57,14 @@ export function OpeningStep({
         {selection?.size !== undefined && (
           <span className="file-size">{formatBytes(selection.size)}</span>
         )}
+        {pendingBios.map((file) => (
+          <div className="waiting-pack" key={file} role="status">
+            BIOS · {baseName(file)}
+            <button className="text-button" onClick={() => removeBios(file)}>
+              Remove
+            </button>
+          </div>
+        ))}
         {pendingPack && (
           <div className="waiting-pack" role="status">
             HD texture pack · {baseName(pendingPack)}

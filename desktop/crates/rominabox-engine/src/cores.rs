@@ -69,6 +69,11 @@ pub struct Response {
 
 pub trait Transport {
     fn get(&self, url: &str) -> Result<Response, ()>;
+    /// Bound both the release list and downloads of known size.
+    fn get_limited(&self, url: &str, limit: u64) -> Result<Vec<u8>, ()> {
+        let bytes = self.get(url)?.body;
+        (bytes.len() as u64 <= limit).then_some(bytes).ok_or(())
+    }
     /// A release asset can also be supplied by an offline mirror.
     fn release_asset(&self, url: &str, _name: &str) -> Result<Vec<u8>, ()> {
         self.get(url).map(|response| response.body)
@@ -94,6 +99,16 @@ fn version_of(response: &ureq::Response) -> Version {
 }
 
 impl Transport for UreqTransport {
+    fn get_limited(&self, url: &str, limit: u64) -> Result<Vec<u8>, ()> {
+        if offline() {
+            return Err(());
+        }
+        let response = ureq::get(url).timeout(DOWNLOAD_TIMEOUT).call().map_err(|_| ())?;
+        let mut bytes = Vec::new();
+        response.into_reader().take(limit.saturating_add(1)).read_to_end(&mut bytes).map_err(|_| ())?;
+        (bytes.len() as u64 <= limit).then_some(bytes).ok_or(())
+    }
+
     fn release_asset(&self, url: &str, name: &str) -> Result<Vec<u8>, ()> {
         match std::env::var_os("ROMINABOX_CORE_ARCHIVES") {
             Some(folder) => fs::read(Path::new(&folder).join(name)).map_err(|_| ()),

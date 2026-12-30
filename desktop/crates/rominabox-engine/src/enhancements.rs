@@ -15,6 +15,8 @@ pub use discovery::{Available, Query};
 mod patches;
 pub use patches::GamePatches;
 use patches::PatchSource;
+mod dolphin;
+pub(crate) use dolphin::gamecube_ipl;
 mod pcee2;
 mod pcsx2_files;
 pub(crate) use pcee2::ps2_bios;

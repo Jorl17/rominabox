@@ -13,10 +13,14 @@ pub enum FirmwareNoticeKind {
     Required,
     /// The author supplied the same filename twice. We would refuse it at export.
     Duplicate,
+    /// An identified BIOS is incompatible with the selected console.
+    Incompatible,
     /// A supplied file is not one we accept for this console, so it does not count.
     Unmatched,
     /// Games for this console can start without a BIOS. We only inform the author.
     Optional,
+    /// A downloadable BIOS is available when the author supplies none.
+    Recommended,
     /// Every required file is present.
     Ready,
 }
@@ -25,16 +29,17 @@ impl FirmwareNoticeKind {
     /// We stop the author for a missing required file or a duplicate name, and
     /// not for an optional BIOS, a file that did not match, or a confirmation.
     pub fn blocks_progress(self) -> bool {
-        matches!(self, Self::Required | Self::Duplicate)
+        matches!(self, Self::Required | Self::Duplicate | Self::Incompatible)
     }
 
     fn order(self) -> u8 {
         match self {
             Self::Required => 0,
-            Self::Duplicate => 1,
+            Self::Duplicate | Self::Incompatible => 1,
             Self::Unmatched => 2,
             Self::Optional => 3,
-            Self::Ready => 4,
+            Self::Recommended => 4,
+            Self::Ready => 5,
         }
     }
 }
@@ -297,16 +302,21 @@ impl Core {
     }
 }
 
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FirmwareRequirement {
-    pub id: String,
-    pub accepted_names: Vec<String>,
-    pub minimum: usize,
-    pub help: String,
-}
+#[path = "../../firmware.rs"]
+mod firmware;
+pub use firmware::{FirmwareAdapter, FirmwareRequirement, FirmwareSource};
 
 impl System {
+    /// An empty selection keeps the automatic choice until export. An
+    /// explicit selection must pass validation on its own.
+    pub(crate) fn automatic_firmware(&self, files: &[PathBuf]) -> Option<FirmwareSource> {
+        if files.is_empty() {
+            self.firmware.iter().find_map(|group| group.fallback)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn siblings(&self) -> impl Iterator<Item = &Companion> {
         self.companions.iter().filter_map(|rule| match rule {
             CompanionRule::Sibling(file) => Some(file),
@@ -390,6 +400,7 @@ pub fn assess_firmware(system: &System, files: &[PathBuf]) -> FirmwareAssessment
     let mut notices = Vec::new();
     let mut reported = Vec::new();
     let mut seen = HashSet::new();
+    let mut destinations = HashSet::new();
     let mut counts = vec![0usize; system.firmware.len()];
 
     for path in files {
@@ -423,7 +434,13 @@ pub fn assess_firmware(system: &System, files: &[PathBuf]) -> FirmwareAssessment
         }
         let mut matched = false;
         for (index, group) in system.firmware.iter().enumerate() {
-            if group.accepts(path, name) {
+            if let Some(destination) = group.destination(path, name) {
+                if !destinations.insert(destination) {
+                    notices.push(FirmwareNotice {
+                        kind: FirmwareNoticeKind::Duplicate,
+                        text: format!("{name} would replace another BIOS file. Choose just one."),
+                    });
+                }
                 counts[index] += 1;
                 matched = true;
             }
@@ -442,8 +459,13 @@ pub fn assess_firmware(system: &System, files: &[PathBuf]) -> FirmwareAssessment
             counted: false,
             reason: Some(text.clone()),
         });
+        let incompatible = is_firmware(path) || system.firmware.iter().any(|group| group.adapter.is_some());
         notices.push(FirmwareNotice {
-            kind: FirmwareNoticeKind::Unmatched,
+            kind: if incompatible {
+                FirmwareNoticeKind::Incompatible
+            } else {
+                FirmwareNoticeKind::Unmatched
+            },
             text,
         });
     }
@@ -451,6 +473,19 @@ pub fn assess_firmware(system: &System, files: &[PathBuf]) -> FirmwareAssessment
     let mut short_of_required = false;
     let mut required_groups = 0usize;
     for (group, have) in system.firmware.iter().zip(&counts) {
+        if files.is_empty() && group.fallback.is_some() {
+            notices.push(FirmwareNotice {
+                kind: FirmwareNoticeKind::Optional,
+                text: group.help.clone(),
+            });
+            if let Some(text) = &group.recommendation {
+                notices.push(FirmwareNotice {
+                    kind: FirmwareNoticeKind::Recommended,
+                    text: text.clone(),
+                });
+            }
+            continue;
+        }
         if group.minimum == 0 {
             if *have == 0 {
                 notices.push(FirmwareNotice {
@@ -463,6 +498,9 @@ pub fn assess_firmware(system: &System, files: &[PathBuf]) -> FirmwareAssessment
         required_groups += 1;
         if *have < group.minimum {
             short_of_required = true;
+            if group.fallback.is_some() {
+                continue;
+            }
             notices.push(FirmwareNotice {
                 kind: FirmwareNoticeKind::Required,
                 text: required_explanation(system, group, *have),
@@ -500,19 +538,29 @@ fn required_explanation(system: &System, group: &FirmwareRequirement, have: usiz
     )
 }
 
+/// Apply the same rules to a drop as to a BIOS selected in Details.
+pub(crate) fn is_firmware(path: &std::path::Path) -> bool {
+    let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+        return false;
+    };
+    path.is_file() && registry().iter().flat_map(|system| &system.firmware)
+        .any(|group| group.accepts(path, name))
+}
+
 impl FirmwareRequirement {
     fn accepts(&self, path: &std::path::Path, name: &str) -> bool {
-        match self.id.as_str() {
-            "ps2-bios" => crate::enhancements::ps2_bios(path),
-            _ => self.accepted_names.iter().any(|accepted| accepted.eq_ignore_ascii_case(name)),
-        }
+        self.destination(path, name).is_some()
     }
 
     pub(crate) fn destination(&self, path: &std::path::Path, name: &str) -> Option<String> {
-        if self.id == "ps2-bios" {
-            return self.accepts(path, name).then(|| format!("pcsx2/bios/{name}"));
+        match self.adapter.unwrap_or_default() {
+            FirmwareAdapter::Named => self.accepted_names.iter()
+                .find(|accepted| accepted.eq_ignore_ascii_case(name)).cloned(),
+            FirmwareAdapter::Pcsx2 => crate::enhancements::ps2_bios(path)
+                .then(|| format!("pcsx2/bios/{name}")),
+            FirmwareAdapter::Dolphin => crate::enhancements::gamecube_ipl(path)
+                .map(|region| format!("dolphin-emu/Sys/GC/{region}/IPL.bin")),
         }
-        self.accepted_names.iter().find(|accepted| accepted.eq_ignore_ascii_case(name)).cloned()
     }
 }
 
@@ -545,7 +593,7 @@ fn unmatched_reason(system: &System, name: &str) -> String {
         }
     }
     if accepted.is_empty() && !system.firmware.is_empty() {
-        return format!("{name} does not look like a complete {} BIOS. Choose another file.", system.name);
+        return format!("{name} does not look like a complete {} BIOS. Choose another file or remove it.", system.name);
     }
     if accepted.is_empty() {
         return format!(
@@ -762,6 +810,9 @@ mod tests {
             cores: Vec::new(),
             firmware: vec![FirmwareRequirement {
                 id: "example-bios".into(),
+                adapter: None,
+                fallback: None,
+                recommendation: None,
                 accepted_names: vec!["a.bin".into(), "b.bin".into(), "c.bin".into()],
                 minimum: 2,
                 help: "Two region files are required.".into(),

@@ -13,6 +13,7 @@ mod app_files;
 pub mod archive;
 mod both;
 mod export_core;
+mod firmware;
 mod enhancements;
 mod launch_plan;
 mod legal;
@@ -57,7 +58,7 @@ use crate::controls;
 pub use crate::export_error::{ErrorStage, ExportError};
 
 use app_files::{
-    compressed_refusal, firmware_destination_name, stage_bundled_autoconfig, stage_played_patches,
+    compressed_refusal, stage_bundled_autoconfig, stage_played_patches,
     stage_controller_remap, stage_firmware, stage_legal_materials, tree_size,
 };
 pub use app_files::{menu_request, stage_menu};
@@ -371,8 +372,21 @@ where
 pub fn export_game_fetching<F>(
     request: &ExportRequest,
     cancelled: &AtomicBool,
+    progress: F,
+    transport: &dyn crate::cores::Transport,
+) -> Result<ExportResult, ExportError>
+where
+    F: FnMut(ExportProgress),
+{
+    export_with_firmware(request, cancelled, progress, transport, &mut None)
+}
+
+fn export_with_firmware<F>(
+    request: &ExportRequest,
+    cancelled: &AtomicBool,
     mut progress: F,
     transport: &dyn crate::cores::Transport,
+    download: &mut Option<firmware::Download>,
 ) -> Result<ExportResult, ExportError>
 where
     F: FnMut(ExportProgress),
@@ -404,8 +418,18 @@ where
     let mut packager = packager_for(&request.game.target, &targets);
     validate_request(request, resolved.as_ref(), &targets, &*packager)?;
     check_cancelled(cancelled)?;
+    if let Some(source) = crate::systems::find(&request.game.system)
+        .and_then(|system| system.automatic_firmware(&request.game.firmware))
+    {
+        if download.is_none() {
+            emit(&mut progress, ExportStage::Dependencies, 0.06, "Downloading OpenPS2BIOS");
+            *download = Some(firmware::fetch(source, transport, cancelled)?);
+            check_cancelled(cancelled)?;
+        }
+    }
     export_app(
         request,
+        download.as_ref(),
         resolved.as_ref(),
         &targets,
         cancelled,
@@ -496,6 +520,7 @@ trait Packager {
 /// in `packager`.
 fn export_app<F>(
     request: &ExportRequest,
+    download: Option<&firmware::Download>,
     resolved: Option<&ExportCore<'_>>,
     targets: &[Target],
     cancelled: &AtomicBool,
@@ -562,7 +587,10 @@ where
     } else {
         Vec::new()
     };
-    let licences = legal::game_rows(&request.runtime_kit, selected_core, &fonts)?;
+    let mut licences = legal::game_rows(&request.runtime_kit, selected_core, &fonts)?;
+    if let Some(bios) = download {
+        licences.push(bios.licence());
+    }
     let controls_profile = stage_menu(
         request,
         collected_content.discs,
@@ -593,7 +621,8 @@ where
         )
         .map_err(|message| ExportError::new(ErrorStage::Stage, message))?;
     }
-    stage_firmware(request, &resources.join(shipped!(Firmware).0))?;
+    let firmware_dir = resources.join(shipped!(Firmware).0);
+    let firmware = stage_firmware(request, &firmware_dir, download)?;
     let default_icon = crate::icons::default_icon_path(&request.runtime_kit);
     if let Some(icon) = request.game.icon.as_deref().or(default_icon.as_deref()) {
         crate::icons::write_game_icon(icon, &resources.join(app_file!(Icon)))?;
@@ -668,7 +697,7 @@ where
         "coreSource": resolved.and_then(|export_core| export_core.builds.first()).map_or("", |build| build.artifact_name),
         "content": collected_content.files.iter().flat_map(content::ContentFile::written).map(|path| launch_path(&request.game.target, &path)).collect::<Vec<_>>(),
         "rom": launch_path(&request.game.target, &rom_relative),
-        "firmware": request.game.firmware.iter().filter_map(|path| firmware_destination_name(path, system)).collect::<Vec<_>>(),
+        "firmware": firmware,
         "splash": request.game.splash,
         "advancedEmulatorAccess": request.game.advanced_emulator_access,
         "keepPlayingInBackground": request.game.keep_playing_in_background,

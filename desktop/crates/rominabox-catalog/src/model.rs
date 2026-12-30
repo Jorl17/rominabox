@@ -116,22 +116,9 @@ pub enum Presentation {
     Generic,
 }
 
-/// Firmware without which a console cannot run.
-///
-/// We declare it per console because the console hardware uses it, whatever the
-/// file is called. We never include, search for or download proprietary
-/// firmware. The author supplies a file they are entitled to use, and these
-/// names only identify it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FirmwareGroup {
-    pub id: String,
-    #[serde(rename = "acceptedNames")]
-    pub accepted_names: Vec<String>,
-    /// How many of the accepted files the author must supply.
-    pub minimum: u32,
-    pub help: String,
-}
+#[path = "../../firmware.rs"]
+mod firmware;
+pub use firmware::FirmwareRequirement as FirmwareGroup;
 
 /// Which way a stick member points, or its click. A stick declares its
 /// members in this order, the order in which we capture them in the menu.
@@ -253,6 +240,9 @@ pub struct CoreComponent {
     /// check the selected artifact, never the console name.
     #[serde(default)]
     pub capabilities: Vec<String>,
+    /// Additional files understood by this core, including how to identify them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub firmware: Vec<FirmwareGroup>,
     /// The name in `retro_get_system_info().library_name` for this build.
     ///
     /// In RetroArch the paths of per-core state contain this name, so it is

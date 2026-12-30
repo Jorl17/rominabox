@@ -11,6 +11,17 @@
     "spdx": "GPL-3.0",
     "file": "pcee2.txt"
   },
+  "firmware": [
+    {
+      "id": "ps2-bios",
+      "acceptedNames": [],
+      "minimum": 1,
+      "help": "If you don’t add a BIOS, we’ll download one from the OpenPS2BIOS project when you export. A real PS2 BIOS is recommended for better game compatibility.",
+      "adapter": "pcsx2",
+      "fallback": "openPs2Bios",
+      "recommendation": "Provide a real PS2 BIOS file for increased compatibility."
+    }
+  ],
   "capabilities": [
     "chd",
     "cue",

@@ -197,8 +197,15 @@ main {
   min-height: 330px;
   animation: arrive 0.18s ease-out;
 }
-.screen-0 h1 {
+.opening-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
   margin: 4px 0 26px;
+}
+.opening-heading > span {
+  color: var(--muted);
 }
 .heading-row {
   display: flex;
