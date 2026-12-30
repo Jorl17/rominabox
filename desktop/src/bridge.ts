@@ -70,7 +70,7 @@ export function importSettings(request: ImportRequest): Promise<Review> {
   if (native) return invoke("import_settings", { request });
   return askWalkthrough(
     "import-settings",
-    new URLSearchParams({ request: JSON.stringify(request) }),
+    JSON.stringify(request),
     "Couldn’t read these settings.",
   );
 }
@@ -95,7 +95,7 @@ export function expectedFolder(request: ExportRequest): Promise<boolean> {
   if (native) return invoke("expected_folder", { request });
   return askWalkthrough(
     "expected-folder",
-    new URLSearchParams({ request: JSON.stringify(request) }),
+    JSON.stringify(request),
     "Couldn’t check the game size.",
   );
 }
@@ -383,10 +383,19 @@ export function travelingNames(traveling: Traveling): string[] {
  */
 function askWalkthrough<T>(
   question: string,
-  query: URLSearchParams,
+  query: URLSearchParams | string,
   unread: string,
 ): Promise<T> {
-  return fetch(`/__rominabox/${question}?${query}`).then(async (response) => {
+  const endpoint = `/__rominabox/${question}`;
+  const result =
+    typeof query === "string"
+      ? fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: query,
+        })
+      : fetch(`${endpoint}?${query}`);
+  return result.then(async (response) => {
     if (!response.ok) {
       const body = (await response.json().catch(() => null)) as {
         message?: string;

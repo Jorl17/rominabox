@@ -14,9 +14,7 @@ import { fileURLToPath } from "node:url";
 import { python } from "./python.mjs";
 import { chromeLaunch } from "./chrome.mjs";
 
-const require = createRequire(
-  new URL("../desktop/package.json", import.meta.url),
-);
+const require = createRequire(new URL("../desktop/package.json", import.meta.url));
 const { chromium } = require("playwright-core");
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -44,10 +42,7 @@ let cli = null;
 
 function exporter() {
   if (cli) return cli;
-  const [program, ...args] = python(
-    "-c",
-    "import sys; sys.path.insert(0, 'scripts'); from built import cli; print(cli())",
-  );
+  const [program, ...args] = python("-c", "import sys; sys.path.insert(0, 'scripts'); from built import cli; print(cli())");
   const found = spawnSync(program, args, { cwd: ROOT, encoding: "utf8", timeout: 240000 });
   if (found.status !== 0) {
     const detail = `${found.stderr || ""}${found.stdout || ""}`.trim();
@@ -75,9 +70,10 @@ function ask(command, request) {
 }
 
 const ANSWERS = {
-  ...Object.fromEntries(["enhancements", "expected-folder", "split-drop"].map(command =>
+  ...Object.fromEntries(["enhancements", "split-drop"].map(command =>
     ["/__rominabox/" + command, query => ask(command, JSON.parse(query.get("request")))])),
-  "/__rominabox/import-settings": (query) => ask("import-settings", { ...JSON.parse(query.get("request")), source: undefined }),
+  "/__rominabox/import-settings": (_, body) => ask("import-settings", { ...JSON.parse(body), source: undefined }),
+  "/__rominabox/expected-folder": (_, body) => ask("expected-folder", JSON.parse(body)),
   "/__rominabox/traveling": (query) => ask("content", { rom: query.get("path") || "", system: query.get("system") || null, files: JSON.parse(query.get("files") || "null") || undefined }),
   "/__rominabox/firmware": (query) => ask("firmware", { system: query.get("system") || "", files: query.getAll("file") }),
   "/__rominabox/recommended-filters": (query) => ask("recommended-filters", { system: query.get("system") || "", catalogName: query.get("catalogName") }),
@@ -85,12 +81,15 @@ const ANSWERS = {
 };
 
 function serve(root) {
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://127.0.0.1");
     const answer = ANSWERS[url.pathname];
     if (answer) {
       try {
-        const result = answer(url.searchParams);
+        let body = "";
+        request.setEncoding("utf8");
+        for await (const chunk of request) body += chunk;
+        const result = answer(url.searchParams, body);
         response.writeHead(200, { "Content-Type": "application/json" });
         response.end(JSON.stringify(result));
       } catch (error) {
