@@ -42,7 +42,6 @@ struct FakeHost
    bool capture_start_accepted = true;
    /* The answer to a poll. Each new capture starts as pending. */
    rib_capture_result capture_result = RIB_CAPTURE_PENDING;
-   rib_capture_result first_input_poll = RIB_CAPTURE_PENDING;
    float capture_remaining = 9.0f;
    bool capture_accepts_pointer = false;
    int captures_started = 0;

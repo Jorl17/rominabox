@@ -247,12 +247,15 @@ void fullscreen_acts_in_play_and_in_the_menu(void *menu)
    check(view.document.click_element("hotkeys-cancel"), "click CANCEL");
    frame(menu);
    check(view.document.click_element("hotkey-fullscreen-add"), "add a fullscreen shortcut");
-   // The host can return a pad press on the first poll of the capture.
-   host.pads_down = {"20"};
-   host.captured_input = "pad:20";
-   host.first_input_poll = RIB_CAPTURE_CAPTURED;
    frame(menu);
+   check(!host.capture_accepts_pointer, "the opening gesture cannot be captured");
+   // The binder sampled the press before the ordinary pad poll sees it.
+   host.captured_input = "pad:20";
+   host.capture_result = RIB_CAPTURE_CAPTURED;
+   frame(menu);
+   check(host.capture_accepts_pointer, "the binder can now read the controller");
    host.capture_result = RIB_CAPTURE_PENDING;
+   host.pads_down = {"20"};
    play(menu);
    play(menu);
    check(host.fullscreen_toggles == before + 3, "binding a held button does not enter fullscreen");
@@ -263,6 +266,19 @@ void fullscreen_acts_in_play_and_in_the_menu(void *menu)
    check(host.fullscreen_toggles == before + 4, "the next press of the bound button switches once");
    host.pads_down.clear();
    play(menu);
+   open_menu(menu, false);
+}
+
+void video_toggles_fullscreen(void *menu)
+{
+   const int before = host.fullscreen_toggles;
+   open_menu(menu, true);
+   for (const char *id : {"options", "video", "toggle-fullscreen", "toggle-fullscreen"})
+   {
+      check(view.document.click_element(id), std::string("click ") + id);
+      frame(menu);
+   }
+   check(host.fullscreen_toggles == before + 2, "VIDEO can enter and leave fullscreen");
    open_menu(menu, false);
 }
 
@@ -373,6 +389,7 @@ int main(int argc, char **argv)
    nothing_acts_while_the_menu_is_open(menu);
    the_menu_shows_the_chosen_slot(menu);
    fullscreen_acts_in_play_and_in_the_menu(menu);
+   video_toggles_fullscreen(menu);
    restart_dismisses_slot_feedback(menu);
    the_game_waiting_in_the_background_is_drawn_over(menu);
    an_achievement_earned_while_playing_is_drawn_over(menu);

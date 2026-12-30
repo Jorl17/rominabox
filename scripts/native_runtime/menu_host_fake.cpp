@@ -184,8 +184,7 @@ extern "C" bool rib_host_capture_input_start(unsigned seconds)
    if (!host.capture_start_accepted) return false;
    host.captured_id.clear();
    host.capture_seconds = seconds;
-   host.capture_result = host.first_input_poll;
-   host.first_input_poll = RIB_CAPTURE_PENDING;
+   host.capture_result = RIB_CAPTURE_PENDING;
    if (host.timed_capture)
       host.capture_began_us = host.clock_us;
    ++host.input_captures_started;

@@ -667,6 +667,11 @@ void the_fullscreen_chord(void *menu)
       return words ? words->GetInnerRML() : std::string("<no chord>");
    };
    check(shown() == chord, "FULLSCREEN's row starts with " + chord + ", not " + shown());
+   const auto hint = [] {
+      auto *key = view.document.root()->QuerySelector("[data-binding=fullscreen]");
+      return key ? rib::words_of(key) : std::string();
+   };
+   check(hint() == chord, "the startup notice shows the platform shortcut");
    expect_row("fullscreen", {}, "the defaults");
    const std::string before = status();
    click(menu, "hotkey-fullscreen-chord");
@@ -674,11 +679,13 @@ void the_fullscreen_chord(void *menu)
          + status());
    capture(menu, "fullscreen", "key:f11");
    expect_row("fullscreen", {"f11"}, "F11 captured for FULLSCREEN");
+   check(hint() == "f11", "the startup notice follows a new fullscreen binding");
    check(player_file().find("hotkey_fullscreen = \"key:f11\"") != std::string::npos,
          "the player's file has FULLSCREEN's F11: " + player_file());
    click(menu, "hotkey-fullscreen-1");
    expect_row("fullscreen", {}, "F11 removed from FULLSCREEN");
    check(shown() == chord, "the chord stays after the last binding goes");
+   check(hint() == chord, "the startup notice returns to the platform shortcut");
 }
 
 /* Pressing RESET restores the defaults of the latest export of the game:
