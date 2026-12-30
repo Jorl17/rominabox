@@ -44,6 +44,7 @@ pub enum Setting {
     Sunlight,
     Mode7Detail,
     Language,
+    Region,
     Orientation,
     FrameBlending,
     FramebufferEmulation,
@@ -160,6 +161,19 @@ impl Profile {
         });
     }
 
+    /// The first choice selects the game's region automatically.
+    fn region(&mut self, option: &'static str, choices: &[(&'static str, &'static str)]) {
+        self.control(
+            Setting::Region,
+            Group::Compatibility,
+            "Region",
+            "Choose the region the game was made for if it won't start or runs at the wrong speed.",
+            Binding::Option(option),
+            choices[0].0,
+            choices,
+        );
+    }
+
     fn flicker(&mut self, option: &'static str) {
         self.control(
             Setting::ReduceFlicker,
@@ -224,7 +238,9 @@ impl Profile {
                     control.label
                 ));
             }
-            if selected.is_none() && self.options.is_empty() {
+            // Some cores ship with a fixed region. Always send the declared
+            // automatic choice when the author leaves Region untouched.
+            if selected.is_none() && self.options.is_empty() && control.key != Setting::Region {
                 continue;
             }
             let chosen = selected.unwrap_or(control.default);
@@ -318,6 +334,9 @@ pub fn profile(core: &Core, target: Target) -> Profile {
     match core.component.as_str() {
         "pcee2" => return pcee2::profile(target),
         "flycast" => {
+            p.region("reicast_region", &[
+                ("Default", "Automatic"), ("USA", "USA"), ("Europe", "Europe"), ("Japan", "Japan"),
+            ]);
             p.textures = Some(TextureAdapter::Flycast);
             p.control(Precache, Group::Textures, "Load the whole pack at startup",
                 "Can reduce pauses during play. Large packs need more memory and take longer to start.",
@@ -398,6 +417,9 @@ pub fn profile(core: &Core, target: Target) -> Profile {
             );
         }
         "pcsx_rearmed" => {
+            p.region("pcsx_rearmed_region", &[
+                ("auto", "Automatic"), ("NTSC", "North America / Japan (NTSC)"), ("PAL", "Europe / Australia (PAL)"),
+            ]);
             p.control(
                 Dithering,
                 Group::Picture,
@@ -414,10 +436,28 @@ pub fn profile(core: &Core, target: Target) -> Profile {
             );
             }
         }
-        "nestopia" => p.flicker("nestopia_nospritelimit"),
-        "genesis_plus_gx" => p.flicker("genesis_plus_gx_no_sprite_limit"),
+        "nestopia" => {
+            p.region("nestopia_force_system", &[
+                ("auto", "Automatic"), ("ntsc", "North America (NTSC)"), ("pal", "Europe / Australia (PAL)"),
+                ("famicom", "Japan (Famicom)"), ("dendy", "Dendy"),
+            ]);
+            p.flicker("nestopia_nospritelimit");
+        }
+        "genesis_plus_gx" => {
+            p.region("genesis_plus_gx_region_detect", &[
+                ("auto", "Automatic"), ("ntsc-u", "North America"), ("pal", "Europe / Australia"), ("ntsc-j", "Japan"),
+            ]);
+            p.flicker("genesis_plus_gx_no_sprite_limit");
+        }
+        "stella" => p.region("stella_console", &[
+            ("auto", "Automatic"), ("ntsc", "North America (NTSC)"), ("pal", "Europe / Australia (PAL)"),
+            ("secam", "France (SECAM)"), ("ntsc50", "NTSC 50 Hz"), ("pal60", "PAL 60 Hz"), ("secam60", "SECAM 60 Hz"),
+        ]),
         "beetle_pce_fast" => p.flicker("pce_fast_nospritelimit"),
         "snes9x" => {
+            p.region("snes9x_region", &[
+                ("auto", "Automatic"), ("ntsc", "North America / Japan (NTSC)"), ("pal", "Europe / Australia (PAL)"),
+            ]);
             p.flicker("snes9x_reduce_sprite_flicker");
             p.control(
                 Mode7Detail,

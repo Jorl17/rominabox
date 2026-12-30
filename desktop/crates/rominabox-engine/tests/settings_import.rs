@@ -9,7 +9,7 @@ fn only_offer_import_for_settings_the_selected_cores_share() {
         ("ps2", json!("pcsx2")),
         ("gb", json!("libretro")),
         ("megadrive", json!("libretro")),
-        ("atari2600", json!(null)),
+        ("atari2600", json!("libretro")),
     ] {
         let query: Query =
             from_value(json!({"system":system,"target":"windows","bothPlatforms":true})).unwrap();
@@ -17,6 +17,42 @@ fn only_offer_import_for_settings_the_selected_cores_share() {
             to_value(query.check().unwrap()).unwrap()["settingsImport"],
             expected
         );
+    }
+}
+
+#[test]
+fn region_choices_follow_the_core_on_both_platforms() {
+    for (system, option, choice) in [
+        ("nes", "nestopia_force_system", "famicom"),
+        ("snes", "snes9x_region", "pal"),
+        ("megadrive", "genesis_plus_gx_region_detect", "ntsc-j"),
+        ("ps1", "pcsx_rearmed_region", "PAL"),
+        ("dreamcast", "reicast_region", "Europe"),
+        ("atari2600", "stella_console", "secam"),
+    ] {
+        let query: Query =
+            from_value(json!({"system":system,"target":"windows","bothPlatforms":true})).unwrap();
+        let available = to_value(query.check().unwrap()).unwrap();
+        let control = available["controls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["key"] == "region")
+            .unwrap();
+        assert_eq!(control["group"], "compatibility");
+        assert_eq!(
+            control["default"],
+            if system == "dreamcast" {
+                "Default"
+            } else {
+                "auto"
+            }
+        );
+        assert_eq!(control["choices"][0][1], "Automatic");
+        let line = format!("{option} = \"{choice}\"");
+        let review = preview(system, Windows, &Selection::default(), &[&line]).unwrap();
+        assert_eq!(review.applied[0].control, Some(Setting::Region));
+        assert_eq!(review.applied[0].choice.as_deref(), Some(choice));
     }
 }
 
