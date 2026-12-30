@@ -508,7 +508,7 @@ fn an_export_under_test_cannot_reach_the_network() {
 }
 
 #[test]
-fn use_a_core_profile_for_gamecube_on_mac_even_without_a_filter() {
+fn use_a_core_profile_and_hide_driver_messages_in_a_mac_gamecube_export() {
     let root = workspace();
     let mut request = export_request(&root);
     request.game.system = "gamecube".into();
@@ -523,8 +523,12 @@ fn use_a_core_profile_for_gamecube_on_mac_even_without_a_filter() {
     let result =
         rominabox_engine::packaging::export_game(&request, &AtomicBool::new(false), |_| {})
             .unwrap();
-    let plan = fs::read_to_string(result.app_path.join("Contents/Resources/launch.plan")).unwrap();
+    let resources = result.app_path.join("Contents/Resources");
+    let plan = fs::read_to_string(resources.join("launch.plan")).unwrap();
     assert_eq!(config_value(&embedded_runtime_config(&plan), "video_driver"), Some("glcore"));
+    let options = fs::read_to_string(resources.join("core-options/dolphin-emu/dolphin-emu.opt"))
+        .unwrap_or_default();
+    assert_eq!(config_value(&options, "dolphin_osd_enabled"), Some("disabled"));
 }
 
 /// In the OpenGL 2.1 context of RetroArch's OpenGL driver on a Mac, GLSL
