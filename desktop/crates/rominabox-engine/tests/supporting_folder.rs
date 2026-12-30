@@ -299,6 +299,7 @@ fn the_wrong_core_release_cannot_supply_a_game_or_its_notice() {
             panic!("unexpected nightly check at {url}")
         }
         fn get(&self, url: &str) -> Result<Response, ()> {
+            assert!(url.starts_with("https://github.com/Jorl17/pcee2-libretro/releases/download/pcee2-"), "{url}");
             assert!(url.ends_with("/pcee2-windows-x86_64.zip"), "{url}");
             let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
             for name in ["pcee2_libretro.dll", "pcee2.txt"] {
