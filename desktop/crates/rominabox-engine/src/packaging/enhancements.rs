@@ -119,7 +119,9 @@ pub(super) fn stage(
     cancelled: &AtomicBool,
     progress: &mut impl FnMut(ExportProgress),
 ) -> Result<ContentSet, ExportError> {
-    if let Some((tool, plan, available)) = conversion(request, profile, &content, || app_files::tree_size(app))? {
+    if let Some((tool, plan, available)) =
+        conversion(request, profile, &content, || app_files::tree_size(app))?
+    {
         let converted = plan.convert(
             &tool,
             app.parent().unwrap(),
