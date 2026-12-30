@@ -152,11 +152,14 @@ fn regular(path: &Path, directory: bool) -> bool {
     }
 }
 
+fn marked(root: &Path, marker: &str) -> bool {
+    regular(root, true)
+        && regular(&root.join(MARKER), false)
+        && fs::read_to_string(root.join(MARKER)).as_deref().ok() == Some(marker)
+}
+
 fn matches_folder(root: &Path, marker: &str, records: &str) -> bool {
-    if !regular(root, true)
-        || !regular(&root.join(MARKER), false)
-        || fs::read_to_string(root.join(MARKER)).as_deref().ok() != Some(marker)
-    {
+    if !marked(root, marker) {
         return false;
     }
     records.lines().all(|record| {
@@ -261,16 +264,28 @@ pub(crate) fn uninstall(program: &Path, local: &Path, identity: &str) -> Result<
             return Err(damaged());
         }
     }
+    remove_revision(&parent, game, id)
+}
+
+/// The revision is the digest of the complete file inventory. This also
+/// lets the Windows uninstaller verify ownership after the EXE has moved.
+fn remove_revision(parent: &Path, game: &str, id: &str) -> Result<(), String> {
     let root = parent.join(id);
     let failed = |e: io::Error| format!("We couldn't remove the installed game files. {e}");
+    let damaged = || {
+        format!(
+            "We couldn't verify {}. We left it in place.",
+            root.display()
+        )
+    };
     if root.try_exists().map_err(failed)? {
-        let marker = fields[..3].join("\t");
-        if !matches_folder(&root, &marker, records)
-            || inventory(&root, true, &AtomicBool::new(false))
-                .map_err(|_| damaged())?
-                .1
-                != records
-        {
+        let marker = format!("RIBCONTENT1\t{game}\t{id}");
+        if !marked(&root, &marker) {
+            return Err(damaged());
+        }
+        let (_, records) =
+            inventory(&root, true, &AtomicBool::new(false)).map_err(|_| damaged())?;
+        if format!("{:x}", Sha256::digest(records.as_bytes())) != id {
             return Err(damaged());
         }
         for line in records.lines() {
@@ -295,6 +310,67 @@ pub(crate) fn uninstall(program: &Path, local: &Path, identity: &str) -> Result<
         fs::remove_file(choice).map_err(failed)?;
     }
     Ok(())
+}
+
+/// Remove installations and remembered choices only on explicit data
+/// deletion. Never follow a redirected parent or visit portable folders.
+#[cfg(windows)]
+pub(crate) fn uninstall_all(local: &Path, failures: &mut Vec<String>) {
+    let content = local.join("ROM-in-a-Box/Content");
+    if !crate::files::managed_directory(local, &content) {
+        return;
+    }
+    let entries = |folder: &Path| -> io::Result<Vec<PathBuf>> {
+        fs::read_dir(folder)?
+            .map(|entry| entry.map(|item| item.path()))
+            .collect()
+    };
+    let games = match entries(&content) {
+        Ok(games) => games,
+        Err(error) => {
+            failures.push(error.to_string());
+            return;
+        }
+    };
+    for parent in games {
+        let Some(game) = parent.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if game.len() != super::launch_plan::IDENTITY_CHARS
+            || !game.bytes().all(|c| c.is_ascii_hexdigit())
+            || !regular(&parent, true)
+        {
+            continue;
+        }
+        let paths = match entries(&parent) {
+            Ok(paths) => paths,
+            Err(error) => {
+                failures.push(error.to_string());
+                continue;
+            }
+        };
+        let mut revisions = std::collections::BTreeSet::new();
+        for path in &paths {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let id = name.strip_suffix(".choice").unwrap_or(name);
+            if id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()) {
+                revisions.insert(id);
+            }
+        }
+        for id in revisions {
+            let marker = parent.join(id).join(MARKER);
+            if regular(&parent.join(id), true) && !regular(&marker, false) {
+                continue;
+            }
+            if let Err(error) = remove_revision(&parent, game, id) {
+                failures.push(error);
+            }
+        }
+        let _ = fs::remove_dir(parent);
+    }
+    let _ = fs::remove_dir(content);
 }
 
 /// Publish the Data folder before the program. Never replace a folder, even

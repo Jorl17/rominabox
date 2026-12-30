@@ -215,6 +215,7 @@ impl Installation {
             forget_sandbox(identity);
             remove_tree(&entry.path(), &mut failures);
         }
+        crate::packaging::supporting::uninstall_all(&self.local, &mut failures);
         for folder in [user_folder!(Games), user_folder!(Runtimes)] {
             remove_tree(&self.local.join(folder), &mut failures);
         }

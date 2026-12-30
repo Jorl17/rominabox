@@ -3,8 +3,8 @@
 ;
 ; Installing puts rominabox-cli on this person's PATH, asking nothing.
 ; Uninstalling removes everything the builder and the games made with it
-; keep on this computer, saves included, only when the person ticks "Delete
-; the application data" in the uninstaller. The box starts unticked, and it
+; keep on this computer, saves included, only when the person ticks the
+; data removal box in the uninstaller. The box starts unticked, and it
 ; is not shown in a passive uninstall. Our installer template (installer.nsi)
 ; installs a new version over the same or an older one without uninstalling
 ; it. The builder program does each step, before it opens any window
