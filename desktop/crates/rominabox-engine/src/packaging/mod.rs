@@ -39,7 +39,7 @@ pub(crate) use macos::{
 };
 pub(crate) use windows::check_core as check_windows_core;
 pub(crate) use windows_pack::{
-    pack as pack_windows_game, packed_runtime, unpack as unpack_windows_game, Unpacked as UnpackedWindowsGame,
+    pack as pack_windows_game, packed_runtime, unpack as unpack_windows_game, Unpacked as UnpackedWindowsGame, PACK_ID_CHARS,
 };
 
 use crate::target::Target;

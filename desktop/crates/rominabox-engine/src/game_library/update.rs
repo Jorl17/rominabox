@@ -57,7 +57,7 @@ impl GameCore {
     }
 }
 
-fn game_manifest(resources: &Path) -> Result<serde_json::Value, String> {
+pub(super) fn game_manifest(resources: &Path) -> Result<serde_json::Value, String> {
     let path = resources.join("game.json");
     fs::read_to_string(&path)
         .ok()

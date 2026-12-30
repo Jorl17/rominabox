@@ -280,7 +280,7 @@ fn short(text: &str, stage: ErrorStage) -> Result<u16, ExportError> {
 }
 
 /// How many characters of the pack's id we use in the folder name.
-pub(super) const PACK_ID_CHARS: usize = 8;
+pub(crate) const PACK_ID_CHARS: usize = 8;
 
 /// Pack the Windows game laid out in `folder`, with `launcher` as its
 /// program, into the single program `destination`. We unpack the game into

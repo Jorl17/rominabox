@@ -234,7 +234,10 @@ fn a_game_is_removed_only_when_its_app_is_gone() {
         fs::create_dir_all(library.sandboxes()).unwrap();
         std::os::unix::fs::symlink(real.sandbox(GOLD), library.sandbox(GOLD)).unwrap();
         let error = library.remove(GOLD).unwrap_err();
-        assert!(error.ends_with("it is not a folder"), "{error}");
+        // The manifest behind a link must never enter the library in the first place.
+        assert_eq!(error, format!("There is no game {GOLD} on this computer."));
+        assert!(library.games().iter().all(|entry| entry.game.identity != GOLD));
+        assert!(library.sandbox(GOLD).is_symlink());
         assert_eq!(save(&real, &gold), "badges");
     }
 }

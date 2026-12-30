@@ -431,13 +431,47 @@ impl Library {
         if self.layout == Layout::Windows {
             #[cfg(windows)]
             forget_sandbox(identity);
-            folders.push(self.root.join(runtime_folder(identity)));
+            folders.extend(extracted_games(&self.root, identity)?);
         }
         for folder in folders {
             remove_folder(&folder).map_err(|error| format!("We could not remove {}: {error}", folder.display()))?;
         }
         Ok(())
     }
+}
+
+/// A launcher unpacks each build to a sibling named `<identity>-<pack ID>`.
+/// Check the declared game as well as the folder name. A similar name or a
+/// redirected Resources directory is not evidence that we own a folder.
+fn extracted_games(local: &Path, identity: &str) -> Result<Vec<PathBuf>, String> {
+    let legacy = local.join(runtime_folder(identity));
+    let parent = legacy.parent().unwrap();
+    if !crate::files::managed_directory(local, parent) {
+        return Ok(Vec::new());
+    }
+    let mut folders = vec![legacy.clone()];
+    let prefix = format!("{identity}-");
+    let entries = fs::read_dir(parent).map_err(|e| format!("Could not list {}: {e}", parent.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name();
+        let Some(version) = name.to_str().and_then(|n| n.strip_prefix(&prefix)) else { continue };
+        if version.len() != crate::packaging::PACK_ID_CHARS || !version.bytes().all(|c| c.is_ascii_hexdigit()) {
+            continue;
+        }
+        let resources = entry.path().join(crate::launch_contract::windows_part!(Resources));
+        if !crate::files::managed_directory(local, &resources) {
+            continue;
+        }
+        let manifest = resources.join("game.json");
+        if !fs::symlink_metadata(&manifest).is_ok_and(|m| m.is_file() && !crate::files::linked(&m)) {
+            continue;
+        }
+        if update::game_manifest(&resources).is_ok_and(|m| m["identity"] == identity) {
+            folders.push(entry.path());
+        }
+    }
+    Ok(folders)
 }
 
 /// Remove the file at `path`. We refuse a link or a folder at that path.
