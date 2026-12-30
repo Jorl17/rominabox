@@ -1590,7 +1590,7 @@
       "report:moved",
       "key:up",
       "report:previous",
-      "key:start",
+      "controls-reset",
       "report:reset"
     ]
   },
@@ -4449,7 +4449,7 @@
       "toggle",
       "wait-ms:300",
       "report:empty",
-      "key:start",
+      "save",
       "wait-ms:500",
       "report:saved",
       "load",
@@ -7784,7 +7784,7 @@
       "report:moved",
       "key:up",
       "report:previous",
-      "key:start",
+      "controls-reset",
       "report:reset"
     ],
     "size": [
@@ -10661,7 +10661,7 @@
       "toggle",
       "wait-ms:300",
       "report:empty",
-      "key:start",
+      "save",
       "wait-ms:500",
       "report:saved",
       "load",
@@ -14016,7 +14016,7 @@
       "report:moved",
       "key:up",
       "report:previous",
-      "key:start",
+      "controls-reset",
       "report:reset"
     ]
   },
@@ -16885,7 +16885,7 @@
       "toggle",
       "wait-ms:300",
       "report:empty",
-      "key:start",
+      "save",
       "wait-ms:500",
       "report:saved",
       "load",

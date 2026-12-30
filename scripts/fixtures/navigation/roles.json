@@ -43,15 +43,13 @@
       }
     },
     {
-      "name": "Start on Pause saves",
+      "name": "Start on Pause has no action or sound",
       "steps": [
         "key:start"
       ],
       "sounds": {
         "*": [
-          [
-            "confirm"
-          ]
+          []
         ]
       }
     },
