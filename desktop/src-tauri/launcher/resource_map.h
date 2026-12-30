@@ -9,6 +9,11 @@
  * operation. No files are needed for games that never used a mapping. */
 int rib_resource_begin(const char *data, const char *directory, fs_lock *lock);
 
+/* Validate the two paths before exposing a read-only view or creating a
+ * native link. Each output buffer holds LAUNCH_PATH_CAP bytes. */
+int rib_resource_uses_vfs(const char *directory);
+int rib_resource_paths(const char *data, const char *directory, const char *content, char *link, char *target);
+
 /* After locating the game files, use only a declared mapping. Never
  * take a target path from the launch plan. */
 int rib_resource_attach(const char *data, const char *directory, const char *content, const fs_lock *lock);

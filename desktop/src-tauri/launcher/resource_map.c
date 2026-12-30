@@ -7,10 +7,11 @@
 typedef struct {
     const char *source;
     const char *directory;
+    enum { Native, Vfs } access;
 } Resource;
 
 static const Resource resources[] = {
-#define RIB_RESOURCE(name, source, directory) {source, directory},
+#define RIB_RESOURCE(name, source, directory, access) {source, directory, access},
 #include "launch_contract.inc"
 };
 
@@ -103,16 +104,26 @@ int rib_resource_begin(const char *data, const char *directory, fs_lock *lock) {
     return 0;
 }
 
+int rib_resource_uses_vfs(const char *directory) {
+    const Resource *resource = lookup(directory);
+    return resource && resource->access == Vfs;
+}
+
+int rib_resource_paths(const char *data, const char *directory, const char *content, char *link, char *target) {
+    const Resource *resource = lookup(directory);
+    if (!resource || !fs_is_absolute(content) || !fs_is_directory(content) ||
+        fs_join(target, CAP, content, resource->source) || !fs_is_directory(target) ||
+        location(link, data, resource, 1) || fs_exists(link))
+        return -1;
+    return 0;
+}
+
 int rib_resource_attach(const char *data, const char *directory, const char *content, const fs_lock *lock) {
     char record[CAP], target[CAP], link[CAP], text[CAP + 256];
-    const Resource *resource;
     int length;
     if (!*directory)
         return 0;
-    resource = lookup(directory);
-    if (!lock->handle || !resource || !fs_is_absolute(content) || !fs_is_directory(content) ||
-        fs_join(target, CAP, content, resource->source) || !fs_is_directory(target) ||
-        location(link, data, resource, 1) || fs_exists(link) ||
+    if (!lock->handle || rib_resource_paths(data, directory, content, link, target) ||
         fs_join(record, CAP, data, RECORD) || fs_exists(record))
         return -1;
     /* Write the record first so we can recover after a crash on either

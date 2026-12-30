@@ -67,7 +67,7 @@
 #define RIB_SHIPPED_FILES(name, app, data)
 #endif
 #ifndef RIB_RESOURCE
-#define RIB_RESOURCE(name, source, directory)
+#define RIB_RESOURCE(name, source, directory, access)
 #endif
 
 RIB_APP_FILE(Plan, "launch.plan")
@@ -90,8 +90,8 @@ RIB_PLAN_FIELD(Content, "content")
 /* Only a declared directory can be requested. The source is always
  * relative to the resolved content folder, the directory to system. */
 RIB_PLAN_FIELD(Resource, "resource")
-RIB_RESOURCE(Flycast, "textures", "dc/textures")
-RIB_RESOURCE(GlideN64, "textures", "Mupen64plus/hires_texture")
+RIB_RESOURCE(Flycast, "textures", "dc/textures", Vfs)
+RIB_RESOURCE(GlideN64, "textures", "Mupen64plus/hires_texture", Native)
 RIB_PLAN_FIELD(Title, "title")
 /* The console's id, as in desktop/systems.json, and its name, for the
  * game's manifest. */

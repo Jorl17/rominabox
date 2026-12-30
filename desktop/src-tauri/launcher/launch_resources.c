@@ -64,6 +64,8 @@ void launch_resources_attach(const LaunchGame *game, const char *resources, cons
         return;
     if (atexit(launch_resources_finish) != 0)
         rominabox_launch_die("We couldn’t register cleanup for the HD textures.");
+    if (rib_resource_uses_vfs(game->resource))
+        return;
     if (!content) {
         rominabox_launch_join(embedded, sizeof embedded, resources, "content");
         content = embedded;
@@ -71,4 +73,19 @@ void launch_resources_attach(const LaunchGame *game, const char *resources, cons
     if (rib_resource_attach(folder, game->resource, content, &active))
         rominabox_launch_refuse("We couldn’t open this game’s HD textures. Check that the game files are complete.");
     attached = *game->resource != 0;
+}
+
+void launch_resources_view(const char *directory, const char *data, const LaunchPlaces *places,
+                           char *path, char *source) {
+    char embedded[LAUNCH_PATH_CAP];
+    const char *content = places->content_root;
+    *path = *source = 0;
+    if (!rib_resource_uses_vfs(directory))
+        return;
+    if (!content) {
+        rominabox_launch_join(embedded, sizeof embedded, places->resources, "content");
+        content = embedded;
+    }
+    if (rib_resource_paths(data, directory, content, path, source))
+        rominabox_launch_refuse("We couldn’t open this game’s HD textures. Check that the game files are complete.");
 }

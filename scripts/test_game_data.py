@@ -9,6 +9,7 @@ compiles.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,34 @@ GAMEDATA = ROOT / "desktop/src-tauri/gamedata"
 OUTPUT = ROOT / "work/test-output"
 
 
+def check_resource_view(cc: str, flags: list[str]) -> None:
+    from native_runtime import menu_harness
+
+    retroarch = ROOT / "vendor/retroarch"
+    binary = OUTPUT / "test_resource_vfs"
+    objects, _ = menu_harness.compile_objects(
+        menu_harness.FILE_LAYER,
+        menu_harness.Toolchain(cc, "c++", ("-I", str(menu_harness.LIBRETRO_INCLUDE)), ()),
+        OUTPUT / "vfs",
+    )
+    subprocess.run([cc, "-std=gnu89", "-Wall", "-Wextra", "-Werror", "-DRARCH_INTERNAL", *flags,
+                    str(retroarch / "rominabox_resource_vfs.c"), str(retroarch / "tests-other/test_resource_vfs.c"),
+                    *map(str, objects), "-Wl,-dead_strip", "-o", str(binary)], check=True)
+    with tempfile.TemporaryDirectory(prefix="rominabox-vfs-") as folder:
+        root = Path(folder)
+        view, source = root / "system/textures", root / "content/textures"
+        sibling = root / "system/textures-two/sample.png"
+        (view / "ID").mkdir(parents=True)
+        (source / "ID").mkdir(parents=True)
+        (source / "ID/sample.png").write_bytes(b"texture")
+        (source.parent / "other").write_bytes(b"outside")
+        sibling.parent.mkdir()
+        sibling.write_bytes(b"sibling")
+        env = dict(os.environ, ROMINABOX_RESOURCE_DIR=str(view), ROMINABOX_RESOURCE_SOURCE=str(source))
+        subprocess.run([binary, view / "ID", f"{view}/ID//sample.png", view / "../other", sibling],
+                       env=env, check=True, timeout=10)
+
+
 def main() -> int:
     OUTPUT.mkdir(parents=True, exist_ok=True)
     cc = toolchain.describe()["cc"]
@@ -32,6 +61,8 @@ def main() -> int:
     includes = [LAUNCHER, LAUNCHER / platform, GAMEDATA, ROOT / "vendor/miniz", ROOT / "vendor/retroarch",
                 native_build.LIBRETRO_COMMON / "include"]
     flags = [flag for folder in includes for flag in ("-I", str(folder))]
+    if sys.platform == "darwin":
+        check_resource_view(cc, flags)
     mappings = toolchain.executable(OUTPUT / "test_resource_map")
     resources = [LAUNCHER / "resource_map.c", LAUNCHER / "portable_fs.c", LAUNCHER / platform / "portable_fs.c",
                  ROOT / "scripts/native_runtime/test_resource_map.c"]

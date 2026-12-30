@@ -7,6 +7,7 @@
 
 #include "accounts_folder.h"
 #include "launch_game_data.h"
+#include "launch_resources.h"
 #include "paths.h"
 #include "player_settings.h"
 #include "portable_fs.h"
@@ -924,6 +925,12 @@ void rominabox_prepare_launch(const LaunchPlaces *places, Launch *launch) {
 
     set_variable(launch, RIB_ENV_ACHIEVEMENTS, game.achievements ? LAUNCH_SWITCH_ON : LAUNCH_SWITCH_OFF);
     set_variable(launch, RIB_ENV_DATA_DIR, data_dir);
+    {
+        char path[LAUNCH_PATH_CAP], source[LAUNCH_PATH_CAP];
+        launch_resources_view(game.resource, data_dir, places, path, source);
+        set_variable(launch, RIB_ENV_RESOURCE_DIR, *path ? path : NULL);
+        set_variable(launch, RIB_ENV_RESOURCE_SOURCE, *source ? source : NULL);
+    }
     set_variable(launch, RIB_ENV_GAME_IDENTITY, game.identity);
     /* The folder for QUICK SIGN IN, only when the export lists one. It is in
      * the real per-user application data, not in a sandbox's HOME. When a game

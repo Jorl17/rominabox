@@ -273,6 +273,9 @@ fn textures_for_flycast_keep_product_punctuation_and_normalize_texture_hashes() 
         .unwrap();
     fs::write(pack.join("screenshot.png"), png()).unwrap();
     fs::write(pack.join("ABCDEF01.dds"), dds()).unwrap();
+    let drop = rominabox_engine::content::split_drop(&[game.clone(), pack.clone()]).unwrap();
+    assert_eq!(drop.rom.as_ref(), Some(&game));
+    assert_eq!(drop.texture_pack.as_ref(), Some(&pack));
     let adapter: TextureAdapter = serde_json::from_str("\"flycast\"").unwrap();
     assert_eq!(adapter.location(), TextureLocation::System);
     assert!(!adapter.accepts_zip());
@@ -574,4 +577,34 @@ fn when_the_pack_comes_first_the_game_can_follow_an_extra_file() {
     assert_eq!(drop.rom, Some(game));
     assert_eq!(drop.added, [manual]);
     assert_eq!(drop.texture_pack, Some(pack));
+}
+
+#[test]
+fn offer_loose_dreamcast_packs_only_for_verified_player_targets() {
+    use rominabox_engine::enhancements::Query;
+    use serde_json::{from_value, json, to_value};
+    let root = Scratch::dir("dreamcast-options");
+    let game = dreamcast(&root);
+    let pack = root.join("HD");
+    fs::create_dir(&pack).unwrap();
+    fs::write(pack.join("0123abcd.png"), png()).unwrap();
+    for (target, intel, both, supported) in [
+        ("macos", false, false, true),
+        ("macos", true, false, false),
+        ("windows", false, false, false),
+        ("macos", false, true, false),
+    ] {
+        let q: Query = from_value(json!({
+            "system":"dreamcast", "target":target, "intelMacs":intel, "bothPlatforms":both,
+            "pack":{"rom": game, "path":pack},
+        }))
+        .unwrap();
+        let checked = q.check();
+        if supported {
+            let result = to_value(checked.unwrap()).unwrap();
+            assert_eq!(result["textures"], json!({"acceptsZip":false,"images":1}));
+        } else {
+            assert!(checked.is_err(), "{target} intel={intel} both={both}");
+        }
+    }
 }

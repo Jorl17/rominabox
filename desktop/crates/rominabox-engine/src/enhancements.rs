@@ -251,6 +251,9 @@ pub fn profile(core: &Core, target: Target) -> Profile {
     match core.component.as_str() {
         "pcee2" => return pcee2::profile(target),
         "flycast" => {
+            if target == Target::MacosArm64 {
+                p.textures = Some(TextureAdapter::Flycast);
+            }
             p.detail(
                 "reicast_internal_resolution",
                 &[

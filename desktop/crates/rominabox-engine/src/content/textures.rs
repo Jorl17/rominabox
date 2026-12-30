@@ -546,6 +546,7 @@ pub(super) fn looks_like_pack(path: &Path) -> Result<bool, String> {
             return android::probe(path);
         }
         let found = match adapter {
+            TextureAdapter::Flycast if info.is_dir() => loose::looks_like_flycast(path)?,
             TextureAdapter::Pcee2 if info.is_dir() => {
                 let mut probe = ReplacementProbe::default();
                 let found = find_file(path, |file, size| {

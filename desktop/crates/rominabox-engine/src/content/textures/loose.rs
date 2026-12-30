@@ -163,6 +163,29 @@ fn dreamcast_product(game: &Path) -> Result<String, String> {
 
 // The hash is a 32-bit number. A leading zero makes no difference to the
 // lookup, so give each value just one destination.
+// A single short hexadecimal name also occurs in photo collections.
+// Look for multiple hashes or a pack with the core's directory layout.
+pub(super) fn looks_like_flycast(root: &Path) -> Result<bool, String> {
+    let mut matched = false;
+    super::find_file(root, |file, _| {
+        if flycast_filename(file).is_none() || image::image_dimensions(file).is_err() {
+            return Ok(false);
+        }
+        let named = file
+            .ancestors()
+            .skip(1)
+            .take_while(|p| p.starts_with(root))
+            .any(|p| {
+                p.file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.eq_ignore_ascii_case("textures"))
+            });
+        let result = named || matched;
+        matched = true;
+        Ok(result)
+    })
+}
+
 fn flycast_filename(path: &Path) -> Option<String> {
     let extension = extension_of(path);
     if !matches!(extension.as_str(), "jpg" | "jpeg" | "png") {

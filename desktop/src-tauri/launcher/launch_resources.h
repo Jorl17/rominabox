@@ -10,4 +10,7 @@ void launch_resources_attach(const LaunchGame *game, const char *resources, cons
 /* Keep the lock across a transfer after the player has stopped. */
 void launch_resources_detach(void);
 void launch_resources_finish(void);
+/* Resolve the view inside the player, where the system path is known. */
+void launch_resources_view(const char *directory, const char *data, const LaunchPlaces *places,
+                           char *path, char *source);
 #endif
