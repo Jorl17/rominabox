@@ -260,6 +260,23 @@ fn dreamcast(root: &Path) -> PathBuf {
 }
 
 #[test]
+fn flycast_rejects_replacements_identified_as_another_disc() {
+    let root = Scratch::dir("dreamcast-other-disc");
+    let game = dreamcast(&root);
+    for pack in [root.join("MK-51035"), root.join("HD")] {
+        let images = if pack.ends_with("HD") {
+            pack.join("textures/T-9876_M")
+        } else {
+            pack.clone()
+        };
+        fs::create_dir_all(&images).unwrap();
+        fs::write(images.join("12345678.png"), png()).unwrap();
+        let error = TextureAdapter::Flycast.inspect(&game, &pack).unwrap_err();
+        assert!(error.contains("T-1234_M"), "{error}");
+    }
+}
+
+#[test]
 fn textures_for_flycast_keep_product_punctuation_and_normalize_texture_hashes() {
     use rominabox_engine::content::textures::TextureLocation;
     let root = Scratch::dir("textures-dreamcast");
