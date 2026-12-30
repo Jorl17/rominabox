@@ -15,6 +15,8 @@ enum class Sound { ScrollUp, ScrollDown, Ok, Cancel, LevelUp, LevelDown };
 
 struct FakeHost
 {
+   bool editor_available = false, editor_active = false;
+   std::map<std::string, std::string> options;
    rib_pointer pointer{};
    int64_t clock_us = 0;
 

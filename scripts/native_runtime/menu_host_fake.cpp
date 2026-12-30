@@ -20,6 +20,20 @@ extern "C" bool rib_host_game_waits_in_background(void) { return host.waits_in_b
 extern "C" bool rib_host_game_has_run(void) { return host.game_has_run; }
 extern "C" bool rib_host_resumed_autosave(void) { return host.resumed_autosave; }
 extern "C" bool rib_host_has_settings(void) { return true; }
+extern "C" bool rib_open_settings_editor(const char *) { return host.editor_available; }
+extern "C" bool rib_settings_editor_active(const char *) { return host.editor_active; }
+extern "C" bool rib_host_save_options(void) { return true; }
+extern "C" const char *rib_host_core_value(const char *key)
+{
+   auto found = host.options.find(key);
+   return found == host.options.end() ? nullptr : found->second.c_str();
+}
+extern "C" bool rib_host_apply_options(const char *const *keys, const char *const *values, size_t count)
+{
+   for (size_t i = 0; i < count; ++i)
+      host.options[keys[i]] = values[i];
+   return true;
+}
 extern "C" bool rib_host_bind_index(const char *id, unsigned *index)
 {
    if (!id || !*id) return false;

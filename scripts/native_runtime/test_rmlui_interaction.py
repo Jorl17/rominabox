@@ -267,6 +267,25 @@ def stage_everything() -> None:
     }, stdout=subprocess.DEVNULL)
 
 
+def quality() -> None:
+    program = BUILD / "test_menu_quality"
+    harness(program, HERE / "test_menu_quality.cpp", HERE / "menu_host_fake.cpp",
+            HERE / "text_test_host.cpp", HERE / "achievements_fake.cpp",
+            ROOT / "vendor/retroarch/libretro-common/file/config_file.c",
+            ROOT / "vendor/retroarch/libretro-common/file/config_file_io.c")
+    for design in json.loads((ROOT / "desktop/designs.json").read_text())["designs"]:
+        assets = BUILD / ("quality-" + design["id"])
+        assets.mkdir(parents=True, exist_ok=True)
+        ask("stage-controls", {
+            "system": "ps2", "source": str(ROOT / "desktop/assets/controllers"),
+            "design": str(DESIGNS / design["id"]), "destination": str(assets),
+            "palette": "blue", "shaders": {"bundled": ["scanlines"]},
+        }, stdout=subprocess.DEVNULL)
+        with scratch("quality-") as data:
+            if not ran_whole([str(program), str(assets), str(data)]):
+                raise SystemExit(f"Quality failed in {design['id']}")
+
+
 def orchestrate() -> None:
     # A failing workflow may save a configuration before it reports the
     # failure. With the project's scratch context, every run has fixed inputs,
@@ -381,6 +400,7 @@ def main() -> int:
             ROOT / "vendor/retroarch/libretro-common/file/config_file.c",
             ROOT / "vendor/retroarch/libretro-common/file/config_file_io.c")
     stage_everything()
+    quality()
     orchestrate()
     harness(HOTKEYS, HERE / "test_hotkeys.cpp", HERE / "menu_host_fake.cpp",
             HERE / "text_test_host.cpp", ROOT / "vendor/retroarch/libretro-common/file/config_file.c",
