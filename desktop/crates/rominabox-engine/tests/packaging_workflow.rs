@@ -507,6 +507,26 @@ fn an_export_under_test_cannot_reach_the_network() {
     assert!(!root.join("core-cache/cores").exists());
 }
 
+#[test]
+fn use_a_core_profile_for_gamecube_on_mac_even_without_a_filter() {
+    let root = workspace();
+    let mut request = export_request(&root);
+    request.game.system = "gamecube".into();
+    request.game.rom = root.join("Disc.gcm");
+    let mut disc = [0; 64];
+    disc[..6].copy_from_slice(b"GAME01");
+    disc[28..32].copy_from_slice(&[0xC2, 0x33, 0x9F, 0x3D]);
+    fs::write(&request.game.rom, disc).unwrap();
+    fs::write(request.runtime_kit.join("cores/dolphin_libretro.dylib"), b"core").unwrap();
+    fs::write(request.runtime_kit.join("licenses/dolphin.txt"), "Dolphin").unwrap();
+
+    let result =
+        rominabox_engine::packaging::export_game(&request, &AtomicBool::new(false), |_| {})
+            .unwrap();
+    let plan = fs::read_to_string(result.app_path.join("Contents/Resources/launch.plan")).unwrap();
+    assert_eq!(config_value(&embedded_runtime_config(&plan), "video_driver"), Some("glcore"));
+}
+
 /// In the OpenGL 2.1 context of RetroArch's OpenGL driver on a Mac, GLSL
 /// above version 120 does not compile, and most GLSL passes of CRT Royale
 /// are version 130. So we export a Mac game with CRT Royale in slang, for
