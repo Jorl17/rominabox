@@ -70,7 +70,7 @@ def main() -> None:
     args = parser.parse_args()
     pins = json.loads(PINS.read_text(encoding="utf-8")) if PINS.exists() else {}
     if args.pin:
-        pins["pcee2"] = pack(args.output, args.cache, args.work)
+        pins["pcee2"].update(pack(args.output, args.cache, args.work))
     check(args.output, pins["pcee2"])
     if args.pin:
         PINS.write_text(json.dumps(pins, indent=2) + "\n", encoding="utf-8")

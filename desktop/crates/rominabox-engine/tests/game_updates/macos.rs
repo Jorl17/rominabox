@@ -206,7 +206,6 @@ fn a_local_build_needs_the_core_and_its_notices_on_export_and_update() {
             panic!("unexpected update check at {url}")
         }
         fn get(&self, url: &str) -> Result<Response, ()> {
-            assert!(url.starts_with("https://github.com/Jorl17/rominabox/releases/download/pcee2-"));
             assert!(url.starts_with("https://github.com/Jorl17/pcee2-libretro/releases/download/pcee2-"), "{url}");
             assert!(url.ends_with("/pcee2-macos-arm64.zip"));
             Err(())

@@ -89,20 +89,19 @@ uv run python scripts/test_pcee2_build.py --target windows-x86_64 \
 
 These checks do not load a core or test gameplay.
 
-## Prepare a release
+## Select a core release
 
-Build and verify both targets first. From the repository root, run
+Windows x64 and Apple silicon builds come from the [PCEE2 fork](https://github.com/Jorl17/pcee2-libretro/releases). Its [desktop workflow](https://github.com/Jorl17/pcee2-libretro/actions/workflows/desktop.yml) builds both in parallel and publishes their sources, notices and checksums.
+
+Download the release assets to an empty `work/core-releases` folder. Copy the `pcee2` entry from its `patched-cores.json` into [the builder's pins](../desktop/patched-cores.json). Check both archives before committing the change.
 
 ```sh
-uv run python scripts/pack_pcee2.py --pin
 uv run python scripts/pack_pcee2.py --check
 ```
 
-The first command writes two archives under `work/core-releases` and updates `desktop/patched-cores.json`. The second checks both archives against that file. Commit the pin before building the builder. Keep the corresponding source and notices with the release.
+The builder, game updater and installer release check use the repository and tag in that entry. An existing builder keeps its version until you rebuild it.
 
-For an offline check, set `ROMINABOX_CORE_ARCHIVES` to the absolute path of `work/core-releases` and export with an empty target cache. The builder checks the same filenames and digests as for a download. Unset the variable to use GitHub again.
-
-Publish both archives as assets of the tag printed by `--check` before shipping a builder that uses the pin. Create the release at the commit with the pin, with the latest-release flag off. The download URLs have the form `releases/download/<tag>/pcee2-<target>.zip`. A changed binary or licence needs a new pin and release. The release workflow checks both downloads before publishing installers.
+For an offline check, set `ROMINABOX_CORE_ARCHIVES` to the absolute path of the archive folder and export with an empty target cache. Unset the variable to use GitHub again.
 
 ## Source and notices
 

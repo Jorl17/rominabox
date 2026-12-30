@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
 struct Release {
+    repository: String,
     tag: String,
     targets: BTreeMap<String, Digests>,
 }
@@ -135,11 +136,7 @@ pub(crate) fn prepare(
         }
         fetching();
         let name = format!("{component}-{}.zip", target.key());
-        let url = format!(
-            "{}/releases/download/{}/{name}",
-            env!("CARGO_PKG_REPOSITORY"),
-            pin.tag
-        );
+        let url = format!("{}/releases/download/{}/{name}", pin.repository, pin.tag);
         let unavailable = || "The game engine could not be downloaded. Try again later.".to_owned();
         let data = transport.release_asset(&url, &name).map_err(|_| unavailable())?;
         let invalid = || "The downloaded game engine could not be verified.".to_owned();

@@ -1,5 +1,6 @@
 {
   "pcee2": {
+    "repository": "https://github.com/Jorl17/pcee2-libretro",
     "tag": "pcee2-c083c05384a1b888",
     "targets": {
       "macos-arm64": {

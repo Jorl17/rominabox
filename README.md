@@ -82,7 +82,7 @@ uv run python scripts/build_builder.py
 
 The result is a signed `.app` on macOS and an installer on Windows. The builder includes [chdman](docs/build-chdman.md) for lossless disc compression. We compile it automatically for the computer running the builder, even when exporting for another platform. Neither the builder nor the games need Python to run.
 
-The builder downloads each core on first use. For PlayStation 2 it checks the core and licence against the version pinned in this checkout. See [Building PCEE2](docs/build-pcee2.md) to use a local build or prepare release archives.
+The builder downloads each core on first use. For PlayStation 2 it checks the core and licence against the version pinned in this checkout. See [Building PCEE2](docs/build-pcee2.md) to use a local build or select a [PCEE2 release](https://github.com/Jorl17/pcee2-libretro/releases).
 
 ### Build Windows x64 on a Mac
 
