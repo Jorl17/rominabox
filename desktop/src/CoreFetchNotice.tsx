@@ -8,19 +8,20 @@ import {
  * The one pop-up about cores on the export step.
  *
  * It appears only when we download or update a core in the export, and closes
- * when the export ends. When a required core is not cached and we cannot
+ * when packaging resumes. When a required core is not cached and we cannot
  * download it, the pop-up stays open with Go back and Retry.
  */
 export type CoreNotice =
   | Extract<CoreActivity, { kind: "fetching" }>
   | { kind: "failed"; message: string };
 
-/** Open the pop-up on a progress event about fetching cores. */
+/** A failed fetch keeps its place until the export supplies the error message. */
 export function afterProgress(
   current: CoreNotice | null,
   progress: ExportProgress,
 ): CoreNotice | null {
-  return progress.cores?.kind === "fetching" ? progress.cores : current;
+  if (!progress.cores) return null;
+  return progress.cores.kind === "fetching" ? progress.cores : current;
 }
 
 /** The export ended, with `failure` or without. Close the pop-up unless we

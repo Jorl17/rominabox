@@ -659,10 +659,8 @@ export function App() {
     bridge
       .onExportProgress((value) => {
         if (!exporting.current) return;
-        // We show it in the pop-up and leave the progress line as it was.
-        if (value.cores)
-          setCoreNotice((current) => afterProgress(current, value));
-        else setProgress(value);
+        setCoreNotice((current) => afterProgress(current, value));
+        if (!value.cores) setProgress(value);
       })
       .then(save)
       .catch(fail);
