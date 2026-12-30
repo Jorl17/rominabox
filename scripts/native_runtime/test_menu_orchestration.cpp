@@ -261,6 +261,7 @@ void a_filter_row_applies_its_filter(const char *native_assets, const char *data
    test_setenv("ROMINABOX_RML_ASSETS", assets.c_str());
    host.applied_shader.clear();
    host.applied_preset.clear();
+   host.current_shader = assets + "/shaders/glsl/crt/zfast-crt.glslp";
    host.applied_while_drawing = 0;
    void *menu = open_menu();
    if (menu)
@@ -268,6 +269,10 @@ void a_filter_row_applies_its_filter(const char *native_assets, const char *data
       click_and_frame(menu, "options");
       click_and_frame(menu, "shaders");
       check(std::string(inspect.text("heading")) == "SHADERS", "SHADERS opens the filter list");
+      check(focused("zfast-crt"), "SHADERS opens on the running filter on the second page");
+      check(host.applied_shader.empty(), "opening the list leaves the running filter alone");
+      rib_menu_key(menu, RIB_KEY_PREVIOUS_PAGE);
+      frame(menu);
       click_and_frame(menu, "scanlines");
       check(host.applied_shader == "scanlines", "choosing a filter row applies that filter");
       check(host.applied_while_drawing == 0,
@@ -280,6 +285,9 @@ void a_filter_row_applies_its_filter(const char *native_assets, const char *data
        * of the game was unpacked into, and the next export replaces that. */
       check(read_file(std::string(data) + "/shader-choice") == "scanlines\n",
             "the chosen filter is kept by its id, not by where its file is");
+      click_and_frame(menu, "shaders-back");
+      click_and_frame(menu, "shaders");
+      check(focused("scanlines"), "reopening the list focuses the chosen filter on the first page");
       rib_menu_destroy(menu);
    }
    test_setenv("ROMINABOX_RML_ASSETS", native_assets);

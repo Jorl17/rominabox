@@ -262,7 +262,8 @@ def stage_everything() -> None:
     ask("stage-controls", {
         "system": "megadrive", "source": str(ROOT / "desktop/assets/controllers"),
         "design": str(design), "destination": str(assets), "palette": "blue",
-        "includeAchievements": True, "shaders": {"bundled": ["scanlines", "phosphor"]},
+        "includeAchievements": True,
+        "shaders": {"bundled": ["scanlines", "phosphor", "crt-geom", "crt-lottes", "crt-aperture", "zfast-crt"]},
     }, stdout=subprocess.DEVNULL)
 
 

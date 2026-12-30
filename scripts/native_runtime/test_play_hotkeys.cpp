@@ -246,6 +246,23 @@ void fullscreen_acts_in_play_and_in_the_menu(void *menu)
          "F11 pressed while the player chooses a binding does not switch");
    check(view.document.click_element("hotkeys-cancel"), "click CANCEL");
    frame(menu);
+   check(view.document.click_element("hotkey-fullscreen-add"), "add a fullscreen shortcut");
+   // The host can return a pad press on the first poll of the capture.
+   host.pads_down = {"20"};
+   host.captured_input = "pad:20";
+   host.first_input_poll = RIB_CAPTURE_CAPTURED;
+   frame(menu);
+   host.capture_result = RIB_CAPTURE_PENDING;
+   play(menu);
+   play(menu);
+   check(host.fullscreen_toggles == before + 3, "binding a held button does not enter fullscreen");
+   host.pads_down.clear();
+   play(menu);
+   host.pads_down = {"20"};
+   play(menu);
+   check(host.fullscreen_toggles == before + 4, "the next press of the bound button switches once");
+   host.pads_down.clear();
+   play(menu);
    open_menu(menu, false);
 }
 
