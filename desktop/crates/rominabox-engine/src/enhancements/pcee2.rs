@@ -70,8 +70,8 @@ pub(super) fn profile(target: Target) -> Profile {
     p.control(
         Mipmapping,
         Picture,
-        "Use smaller textures in the distance",
-        "Reduce shimmering in distant objects. Turn this off if textures disappear.",
+        "Distant texture detail",
+        "Use smaller textures in the distance to reduce shimmering. Turn this off if textures disappear.",
         Key("pcsx2_mipmapping"),
         "enabled",
         SWITCH,

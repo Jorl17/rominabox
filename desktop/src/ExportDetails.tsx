@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { exportProduct, type Platform } from "./ExportChoices";
 import { Check, ChevronRight, FolderOpen } from "lucide-react";
 import { Help, Checkbox } from "./Help";
@@ -19,6 +19,12 @@ export function ExportDetails({
 }) {
   const windows = request.target === "windows" || !!request.bothPlatforms;
   const [expected, setExpected] = useState(false);
+  const advanced = useRef<HTMLDetailsElement>(null);
+  const showInstallation = expected || value.layout === "folder";
+  useEffect(() => {
+    if (showInstallation && advanced.current?.open)
+      advanced.current.scrollIntoView({ block: "nearest" });
+  }, [showInstallation]);
   const input =
     windows && request.rom
       ? JSON.stringify({
@@ -56,7 +62,7 @@ export function ExportDetails({
         </p>
       )}
       {windows && (
-        <details className="advanced game-options">
+        <details className="advanced game-options" ref={advanced}>
           <summary>
             <ChevronRight size={16} />
             Advanced
@@ -75,7 +81,7 @@ export function ExportDetails({
               help="Normally the Windows app is a single file. Large games get a separate folder automatically. Turn this on to use a folder even for small games."
             />
           )}
-          {(expected || value.layout === "folder") && (
+          {showInstallation && (
             <div className="labeled-choice">
               <div>
                 <label htmlFor="folder-install">On first launch</label>{" "}

@@ -231,9 +231,8 @@ function EditionPatches({ options }: { options: Options }) {
         <ChevronRight size={16} />
         Patches for this edition
       </summary>
-      <p className="hint">
-        Choose only the changes you want. Some alternatives, such as different
-        frame rates, can’t work together.
+      <p className="note">
+        Choose one setting for each effect, such as screen size or frame rate.
       </p>
       {choices.groups.map((name) => {
         const imported = options.review?.applied.find(
