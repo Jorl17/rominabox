@@ -1,15 +1,15 @@
 {
   "pcee2": {
     "repository": "https://github.com/Jorl17/pcee2-libretro",
-    "tag": "pcee2-c083c05384a1b888",
+    "tag": "pcee2-f7b9b3b7cbec4e48",
     "targets": {
       "macos-arm64": {
-        "binary": "4afadaa6a740695346e584f64fe46dcb8e9156fd28649aae3bdffec3c277a821",
-        "notice": "cc6e773291077f01384d0c3072be8a3d959c2a8021c3c89a15308456636d06b4"
+        "binary": "90923494817d42a6db5cfd4d0aa2f33cd812be82e6dc5f883f80be32d384c756",
+        "notice": "ea3e6f5ab648d763bf5eb679cd0e43b055182e827f9fa7aedf047b23cca354b7"
       },
       "windows-x86_64": {
-        "binary": "7242558b8bb6bc5d5031d1bb52b80874d5ec2cb074ffccc359ca6127a5540e90",
-        "notice": "7495112201c606c6f229a43b3cdbddfb3c4f740da0cd94f992a5b39974455a7c"
+        "binary": "a55a4a9dc7ea420ab20f59f3c84e5375835a119283e418b500ed2f98d9c77e6c",
+        "notice": "dc24a863ce0e5003aef63a99499b415c18aa21c8842f23e566f59dc8d1e878b1"
       }
     }
   }
