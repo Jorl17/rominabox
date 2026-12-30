@@ -2,6 +2,7 @@
 //! can apply on the selected target. The author sees labels and help, and
 //! recipes contain stable setting names and the selected identifiers.
 use crate::content::{conversion::DiscFormat, textures::TextureAdapter};
+use crate::shader_format::VideoDriver;
 use crate::systems::{Core, PixelOption};
 use crate::target::Target;
 use serde::{Deserialize, Serialize};
@@ -131,7 +132,7 @@ pub struct Profile {
     #[serde(skip)]
     patch_source: Option<PatchSource>,
     #[serde(skip)]
-    pub(crate) video: Option<&'static str>,
+    pub(crate) video: Option<VideoDriver>,
 }
 
 impl Profile {
@@ -363,6 +364,12 @@ pub fn profile(core: &Core, target: Target) -> Profile {
         }
         "dolphin" => {
             p.textures = Some(TextureAdapter::Dolphin);
+            // On macOS we get a core context for Dolphin's OpenGL 3 request.
+            // The legacy GLSL shaders in the gl driver cannot compile there.
+            p.video = match target {
+                Target::MacosArm64 | Target::MacosX86_64 => Some(VideoDriver::Glcore),
+                Target::WindowsX86_64 => None,
+            };
             p.control(Precache, Group::Textures, "Load the whole pack at startup",
                 "Can reduce pauses during play. Large packs need more memory and take longer to start.",
                 Key("dolphin_cache_custom_textures"), "disabled", SWITCH);

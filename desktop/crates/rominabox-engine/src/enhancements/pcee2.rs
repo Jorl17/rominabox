@@ -51,7 +51,7 @@ pub(super) fn profile(target: Target) -> Profile {
         patch_source: Some(PatchSource::Pcsx2),
         settings_import: Some(import::Adapter::Pcsx2),
         conversion: vec![DiscFormat::DvdIso, DiscFormat::CdCue],
-        video: Some("glcore"),
+        video: Some(VideoDriver::Glcore),
         options: vec![
             ("pcsx2_frame_limiter", "internal"),
             ("pcsx2_frame_handover", "previous"),
