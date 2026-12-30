@@ -36,7 +36,7 @@ pub enum Setting {
     ReduceFlicker,
     Palette,
     Sunlight,
-    DiscSpeed,
+    Mode7Detail,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -133,6 +133,18 @@ impl Profile {
             default,
             choices: choices.to_vec(),
         });
+    }
+
+    fn flicker(&mut self, option: &'static str) {
+        self.control(
+            Setting::ReduceFlicker,
+            Group::Picture,
+            "Reduce flicker",
+            "Keep more moving objects visible in busy scenes. Some games rely on the original limit for special effects.",
+            Binding::Option(option),
+            "disabled",
+            SWITCH,
+        );
     }
 
     fn detail(&mut self, option: &'static str, values: &[(&'static str, &'static str)]) {
@@ -290,6 +302,21 @@ pub fn profile(core: &Core, target: Target) -> Profile {
             p.detail(
                 "pcsx_rearmed_neon_enhancement_enable",
                 &[("disabled", "Original"), ("enabled", "2× when available")],
+            );
+        }
+        "nestopia" => p.flicker("nestopia_nospritelimit"),
+        "genesis_plus_gx" => p.flicker("genesis_plus_gx_no_sprite_limit"),
+        "beetle_pce_fast" => p.flicker("pce_fast_nospritelimit"),
+        "snes9x" => {
+            p.flicker("snes9x_reduce_sprite_flicker");
+            p.control(
+                Mode7Detail,
+                Group::Picture,
+                "Sharper rotating backgrounds",
+                "Add detail to roads and landscapes in games that use Mode 7. Higher settings can slow the game down.",
+                Key("snes9x_mode7_hires"),
+                "disabled",
+                &[("disabled", "Original"), ("2x", "2×"), ("4x", "4×")],
             );
         }
         "gambatte" => p.control(

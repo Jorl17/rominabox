@@ -8,7 +8,8 @@ fn only_offer_import_for_settings_the_selected_cores_share() {
     for (system, expected) in [
         ("ps2", json!("pcsx2")),
         ("gb", json!("libretro")),
-        ("megadrive", json!(null)),
+        ("megadrive", json!("libretro")),
+        ("atari2600", json!(null)),
     ] {
         let query: Query =
             from_value(json!({"system":system,"target":"windows","bothPlatforms":true})).unwrap();
@@ -17,6 +18,29 @@ fn only_offer_import_for_settings_the_selected_cores_share() {
             expected
         );
     }
+}
+
+#[test]
+fn picture_choices_use_the_option_of_each_console() {
+    for (console, option) in [
+        ("nes", "nestopia_nospritelimit"),
+        ("snes", "snes9x_reduce_sprite_flicker"),
+        ("megadrive", "genesis_plus_gx_no_sprite_limit"),
+        ("pce", "pce_fast_nospritelimit"),
+    ] {
+        let line = format!("{option} = \"enabled\"");
+        let review = preview(console, Windows, &Selection::default(), &[&line]).unwrap();
+        assert_eq!(review.applied[0].control, Some(Setting::ReduceFlicker));
+        assert_eq!(review.applied[0].choice.as_deref(), Some("enabled"));
+    }
+    let review = preview(
+        "snes",
+        Windows,
+        &Selection::default(),
+        &["snes9x_mode7_hires=4x"],
+    )
+    .unwrap();
+    assert_eq!(review.applied[0].control, Some(Setting::Mode7Detail));
 }
 
 #[test]
