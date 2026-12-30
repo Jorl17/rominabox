@@ -580,7 +580,7 @@ fn when_the_pack_comes_first_the_game_can_follow_an_extra_file() {
 }
 
 #[test]
-fn offer_loose_dreamcast_packs_only_for_verified_player_targets() {
+fn offer_loose_dreamcast_packs_for_single_and_combined_exports() {
     use rominabox_engine::enhancements::Query;
     use serde_json::{from_value, json, to_value};
     let root = Scratch::dir("dreamcast-options");
@@ -588,23 +588,22 @@ fn offer_loose_dreamcast_packs_only_for_verified_player_targets() {
     let pack = root.join("HD");
     fs::create_dir(&pack).unwrap();
     fs::write(pack.join("0123abcd.png"), png()).unwrap();
-    for (target, intel, both, supported) in [
-        ("macos", false, false, true),
-        ("macos", true, false, false),
-        ("windows", false, false, false),
-        ("macos", false, true, false),
+    for (target, intel, both) in [
+        ("macos", false, false),
+        ("macos", true, false),
+        ("windows", false, false),
+        ("macos", false, true),
+        ("windows", true, true),
     ] {
         let q: Query = from_value(json!({
             "system":"dreamcast", "target":target, "intelMacs":intel, "bothPlatforms":both,
             "pack":{"rom": game, "path":pack},
         }))
         .unwrap();
-        let checked = q.check();
-        if supported {
-            let result = to_value(checked.unwrap()).unwrap();
-            assert_eq!(result["textures"], json!({"acceptsZip":false,"images":1}));
-        } else {
-            assert!(checked.is_err(), "{target} intel={intel} both={both}");
-        }
+        let result = to_value(q.check().unwrap()).unwrap();
+        assert_eq!(result["textures"], json!({"acceptsZip":false,"images":1}));
+        assert!(result["controls"].as_array().unwrap().iter().any(|c| {
+            c["key"] == "precache" && c["group"] == "textures" && c["default"] == "disabled"
+        }));
     }
 }

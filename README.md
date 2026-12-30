@@ -27,7 +27,7 @@ For PlayStation 2, choose the BIOS you copied from your console. You can make ga
 
 Drop an HD texture pack with the game, or choose one under **HD texture pack** on the **Details** step. For PCSX2 packs, use a folder or a ZIP without a password and keep the original PNG or DDS names. You can also drop an Android pack for ARMSX2 (`.tar.zst`). We convert it automatically on export. If both versions are available, use the PCSX2 pack for the best image quality.
 
-For Dreamcast on Macs with Apple silicon, choose the folder of replacement PNG or JPEG files for your game. Keep the original filenames.
+For Dreamcast, choose the folder of replacement PNG or JPEG files for your game. Keep the original filenames.
 
 To use settings from PCSX2, open **Menu → Advanced → Game settings**. Choose **Use my PCSX2 settings** to combine global preferences with settings for this edition. You can also choose a file or paste settings. Review the changes before applying them. Imported settings take priority over your earlier choices. Remove the import to get those choices back.
 

@@ -192,7 +192,7 @@ Include only the declared directory in the launch plan. Never redirect
 the whole system folder. PCEE2 reads textures beside the disc directly.
 
 For cores that use the libretro file interface, map only the resource
-subdirectory through that interface. Flycast on Apple silicon reads the
+subdirectory through that interface. Flycast on Windows and macOS reads the
 packaged Dreamcast textures this way without creating a link. The game
 keeps ordinary system files and saves in its writable storage.
 

@@ -314,12 +314,10 @@ pub fn profile(core: &Core, target: Target) -> Profile {
     match core.component.as_str() {
         "pcee2" => return pcee2::profile(target),
         "flycast" => {
-            if target == Target::MacosArm64 {
-                p.textures = Some(TextureAdapter::Flycast);
-                p.control(Precache,Group::Textures,"Load the whole pack at startup",
-                    "Can reduce pauses during play. Large packs need more memory and take longer to start.",
-                    Key("reicast_preload_custom_textures"),"disabled",SWITCH);
-            }
+            p.textures = Some(TextureAdapter::Flycast);
+            p.control(Precache, Group::Textures, "Load the whole pack at startup",
+                "Can reduce pauses during play. Large packs need more memory and take longer to start.",
+                Key("reicast_preload_custom_textures"), "disabled", SWITCH);
             p.control(Anisotropy, Group::Picture, "Anisotropic filtering",
                 "Keep roads and other surfaces clearer when viewed at an angle.",
                 Key("reicast_anisotropic_filtering"), "4",
