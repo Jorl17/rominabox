@@ -50,7 +50,23 @@ describe("App workflow", () => {
     const force = advanced.querySelector(
       "input[type=checkbox]",
     ) as HTMLInputElement;
-    await act(async () => force.click());
+    // Revealing the installation choice grows the disclosure while it
+    // is already open. The browser has no new toggle event to scroll it.
+    const reveal = vi.fn();
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = reveal;
+    try {
+      await act(async () => force.click());
+      expect(
+        reveal.mock.contexts.some((node) =>
+          (node as HTMLElement).contains(
+            advanced.querySelector("#folder-install"),
+          ),
+        ),
+      ).toBe(true);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
     const policy = advanced.querySelector(
       "#folder-install",
     ) as HTMLSelectElement;
