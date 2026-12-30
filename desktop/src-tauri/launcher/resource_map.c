@@ -7,7 +7,7 @@
 typedef struct {
     const char *source;
     const char *directory;
-    enum { Native, Vfs } access;
+    enum { Native, NativeCreatesDirectory, Vfs } access;
     const char *root;
 } Resource;
 
@@ -111,13 +111,25 @@ int rib_resource_uses_vfs(const char *directory) {
     return resource && resource->access == Vfs;
 }
 
-int rib_resource_paths(const char *data, const char *directory, const char *content, char *link, char *target) {
+static int prepare_paths(const char *data, const char *directory, const char *content,
+                         char *link, char *target, int attaching) {
     const Resource *resource = lookup(directory);
     if (!resource || !fs_is_absolute(content) || !fs_is_directory(content) ||
         fs_join(target, CAP, content, resource->source) || !fs_is_directory(target) ||
-        location(link, data, resource, 1) || fs_exists(link))
+        location(link, data, resource, 1))
         return -1;
-    return 0;
+    if (!fs_exists(link))
+        return 0;
+    /* A core may create its texture folder even with replacements off.
+     * Only accept a real directory at that declared location. A single
+     * rmdir refuses any contents, including files added during startup. */
+    if (!attaching || resource->access != NativeCreatesDirectory || !fs_is_directory(link))
+        return -1;
+    return fs_remove_directory(link);
+}
+
+int rib_resource_paths(const char *data, const char *directory, const char *content, char *link, char *target) {
+    return prepare_paths(data, directory, content, link, target, 0);
 }
 
 int rib_resource_attach(const char *data, const char *directory, const char *content, const fs_lock *lock) {
@@ -125,8 +137,8 @@ int rib_resource_attach(const char *data, const char *directory, const char *con
     int length;
     if (!*directory)
         return 0;
-    if (!lock->handle || rib_resource_paths(data, directory, content, link, target) ||
-        fs_join(record, CAP, data, RECORD) || fs_exists(record))
+    if (!lock->handle || fs_join(record, CAP, data, RECORD) || fs_exists(record) ||
+        prepare_paths(data, directory, content, link, target, 1))
         return -1;
     /* Write the record first so we can recover after a crash on either
      * side of link creation. We never follow the saved path. */

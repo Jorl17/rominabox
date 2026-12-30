@@ -92,7 +92,7 @@ RIB_PLAN_FIELD(Content, "content")
 RIB_PLAN_FIELD(Resource, "resource")
 RIB_RESOURCE(Flycast, "textures", "dc/textures", Vfs, Firmware)
 RIB_RESOURCE(GlideN64, "textures", "Mupen64plus/hires_texture", Native, Firmware)
-RIB_RESOURCE(Dolphin, "textures", "User/Load/Textures", Native, Saves)
+RIB_RESOURCE(Dolphin, "textures", "User/Load/Textures", NativeCreatesDirectory, Saves)
 RIB_PLAN_FIELD(Title, "title")
 /* The console's id, as in desktop/systems.json, and its name, for the
  * game's manifest. */
