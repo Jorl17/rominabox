@@ -31,6 +31,14 @@ PROGRAMS = [
 # For the brightness split we include the shader mark of the menu, which
 # includes libretro-common and has functions that the split does not call.
 FLAGS = ["-I", str(PLAYER / "libretro-common/include"), "-Wno-unused-function"]
+if sys.platform == "win32":
+    PROGRAMS.append(("test_dinput_enter", PLAYER / "input/alt_enter_fullscreen.c",
+                     ROOT / "scripts/native_runtime/test_dinput_enter.c"))
+
+# Strip unused driver entry points before linking the isolated keyboard probe.
+DRIVER_FLAGS = {
+    "test_dinput_enter": ["-DHAVE_DINPUT", "-DHAVE_MENU", "-D_WIN32_WINNT=0x0601", "-O2", "-flto", "-fwhole-program"],
+}
 
 
 def main() -> int:
@@ -38,7 +46,8 @@ def main() -> int:
     cc = toolchain.describe()["cc"]
     for name, decision, test in PROGRAMS:
         binary = toolchain.executable(OUTPUT / name)
-        subprocess.run([cc, "-Wall", "-Werror", "-I", str(PLAYER), *FLAGS, "-o", str(binary), str(decision), str(test)],
+        subprocess.run([cc, "-Wall", "-Werror", "-I", str(PLAYER), *FLAGS, *DRIVER_FLAGS.get(name, []),
+                        "-o", str(binary), str(decision), str(test)],
                        check=True)
         ran = subprocess.run([str(binary)])
         if ran.returncode != 0:
