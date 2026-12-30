@@ -46,7 +46,7 @@ body[data-screen=shaders] #version { display: none; }
 
 /* A thin strip along the top edge, like the short prompts of a disc console.
  * It slides down into view and back up out of it. */
-.notice { position: absolute; right: 16dp; top: -44dp; width: 300dp; height: 32dp; z-index: 90; pointer-events: none; opacity: 0; line-height: 32dp; text-align: center; font-family: Silkscreen; font-size: 13dp; color: design(ink); background-color: design(surface); border-bottom: 2dp design(highlight); transition: top opacity 0.2s cubic-out; }
+.notice { position: absolute; right: 16dp; top: -44dp; width: auto; padding: 0 20dp; white-space: nowrap; height: 32dp; z-index: 90; pointer-events: none; opacity: 0; line-height: 32dp; text-align: center; font-family: Silkscreen; font-size: 13dp; color: design(ink); background-color: design(surface); border-bottom: 2dp design(highlight); transition: top opacity 0.2s cubic-out; }
 body.overlay .notice.showing { opacity: 1; top: 0; }
 body.overlay .notice.leaving { opacity: 0; top: -44dp; transition: top opacity design(overlay-leave-notice)s cubic-in; }
 
@@ -295,7 +295,8 @@ body.overlay .notice.leaving { opacity: 0; top: -44dp; transition: top opacity d
 #brightness-level:hover #brightness-level-thumb, #contrast-level:hover #contrast-level-thumb { background-color: design(edge); border-color: design(highlight); }
 #brightness-level.focused #brightness-level-thumb, #contrast-level.focused #contrast-level-thumb { background-color: design(focus); border-color: design(highlight); border-left-width: 3dp; }
 #brightness-level.dragging #brightness-level-thumb, #contrast-level.dragging #contrast-level-thumb { background-color: design(highlight); border-color: design(ink); }
-.video-shaders { position: absolute; left: 24dp; top: 168dp; }
+.video-fullscreen { position: absolute; left: 24dp; top: 168dp; }
+.video-shaders { position: absolute; left: 24dp; top: 232dp; }
 #video-back, #data-back { position: absolute; left: 766dp; top: 508dp; width: 176dp; height: 36dp; line-height: 36dp; font-family: Silkscreen; font-size: 14dp; border-width: 1dp; text-align: center; }
 
 #disc-face { position: absolute; left: 250dp; top: 100dp; width: 280dp; height: 280dp; border-radius: 140dp; background-color: design(edge); border: 14dp design(highlight); }

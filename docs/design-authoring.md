@@ -255,9 +255,12 @@ the screen's `pageSize`, with the same page and pager as every list, and in
 the player we page it as we page Options. Any screen may mark its rows this
 way, once.
 
-**VIDEO** (`screen-video.rml`) has `<!--SETTING:brightness-->` and
-`<!--SETTING:contrast-->`, where we put a slider for each, and the button
-`#shaders`, which opens SHADERS. A screen whose declaration has `from` and
+**VIDEO** (`screen-video.rml`) has sliders at `<!--SETTING:brightness-->` and
+`<!--SETTING:contrast-->`. The optional button `#toggle-fullscreen` enters
+or leaves fullscreen. The `#shaders` button opens SHADERS on the page
+containing the active filter, with that filter focused.
+
+A screen whose declaration has `from` and
 `option`, as SHADERS has, is an entry that the author can leave out, with
 its button on the screen it names. We remove the button from a game without
 the entry, and refuse a game with the entry and without that screen. In the
@@ -304,12 +307,16 @@ accounts in QUICK SIGN IN). You decide where it goes:
 <button class="menu-action" id="save">SAVE · SLOT <span data-fact="chosen-slot">1</span></button>
 ```
 
-An element with `data-binding="<hotkey>"`, a hotkey of `hotkeys.inc`, shows a
-binding of it: one of the input in use, or else of the other kind, in the
-words of the player's pad. Its own text is what a preview shows:
+Use `data-binding="<hotkey>"` for a shortcut from `hotkeys.inc`. The player
+prefers a binding for the current input device. The preview prefers a key.
+When the player has no custom fullscreen binding, the hint shows Option+Return
+on macOS or Alt+Enter on Windows.
 
 ```html
-<div class="notice">PRESS <span class="hint-key" data-binding="menu">ESC</span> TO PAUSE</div>
+<div class="notice">
+  PRESS <span class="hint-key" data-binding="menu"></span> TO PAUSE ·
+  <span class="hint-key" data-binding="fullscreen"></span> FOR FULLSCREEN
+</div>
 ```
 
 ### The game's shape

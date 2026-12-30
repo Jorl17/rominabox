@@ -7,6 +7,8 @@
 
 use super::{button_positions, chord, Binding, Hotkey, Hotkeys, PadInput};
 use crate::menu::contract::contract;
+use crate::packaging::ExportTarget;
+use std::collections::BTreeMap;
 
 impl Hotkeys {
     /// The words of the first key bound to `hotkey`, or else of its first
@@ -62,7 +64,13 @@ impl Hotkeys {
 
     /// `markup` with the words of its binding in each element marked
     /// data-binding, which hold nothing else.
-    pub fn bound_words(&self, markup: &str) -> Result<String, String> {
+    /// With no player binding, show the built-in shortcut for the export platform.
+    pub fn bound_words(
+        &self,
+        markup: &str,
+        target: ExportTarget,
+        words: &BTreeMap<String, String>,
+    ) -> Result<String, String> {
         let marker = format!("{}=\"", contract!(BindingAttribute));
         let mut written = String::new();
         let mut rest = markup;
@@ -83,7 +91,19 @@ impl Hotkeys {
                 .map(|end| opened + end)
                 .ok_or_else(|| format!("the element marked data-binding=\"{id}\" is never closed"))?;
             written.push_str(&rest[..opened]);
-            written.push_str(&crate::lists::rml_text(&self.words(hotkey)?.unwrap_or_default()));
+            let label = self.words(hotkey)?.unwrap_or_else(|| {
+                if !super::declared("RIB_HOTKEY_CHORD")
+                    .any(|fields| fields.first() == Some(&hotkey.declaration().name))
+                {
+                    return String::new();
+                }
+                let chord = match target {
+                    ExportTarget::Macos => "fullscreen-chord-mac",
+                    ExportTarget::Windows => "fullscreen-chord",
+                };
+                crate::menu::words::say(words, chord, &[])
+            });
+            written.push_str(&crate::lists::rml_text(&label));
             rest = &rest[closed..];
         }
         written.push_str(rest);

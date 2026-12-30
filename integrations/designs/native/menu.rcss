@@ -45,7 +45,7 @@ body[data-screen=shaders] #version { display: none; }
  * and a slow fade would not match it. It does not respond to clicks, and we
  * do not show it over the menu, because the footer of the menu already
  * contains ESC CONTINUE. */
-.notice { position: absolute; left: 24dp; bottom: 16dp; width: 276dp; height: 44dp; z-index: 90; pointer-events: none; opacity: 0; line-height: 38dp; text-align: center; font-family: Silkscreen; font-size: 17dp; color: design(ink); background-color: design(surface); border: 3dp design(highlight); transition: opacity bottom 0.25s cubic-out; }
+.notice { position: absolute; left: 24dp; bottom: 16dp; width: auto; padding: 0 20dp; white-space: nowrap; height: 44dp; z-index: 90; pointer-events: none; opacity: 0; line-height: 38dp; text-align: center; font-family: Silkscreen; font-size: 17dp; color: design(ink); background-color: design(surface); border: 3dp design(highlight); transition: opacity bottom 0.25s cubic-out; }
 body.overlay .notice.showing { opacity: 1; bottom: 40dp; }
 body.overlay .notice.leaving { opacity: 0; bottom: 16dp; transition: opacity bottom design(overlay-leave-notice)s cubic-in; }
 #heading { position: absolute; top: 16dp; left: 0; width: 100%; text-align: center; font-size: 36dp; color: design(highlight); }
@@ -242,7 +242,8 @@ body.overlay .notice.leaving { opacity: 0; bottom: 16dp; transition: opacity bot
 #brightness-up, #contrast-up { left: 668dp; }
 #brightness-control .slider, #contrast-control .slider { position: absolute; left: 256dp; top: 14dp; width: 400dp; height: 36dp; }
 #brightness-control .slider-readout, #contrast-control .slider-readout { position: absolute; left: 468dp; top: -14dp; width: 96dp; height: 64dp; line-height: 64dp; font-size: 18dp; color: design(ink); }
-.video-shaders { position: absolute; left: 56dp; top: 268dp; }
+.video-fullscreen { position: absolute; left: 56dp; top: 268dp; }
+.video-shaders { position: absolute; left: 56dp; top: 342dp; }
 #video-back, #data-back { position: absolute; left: 56dp; top: 480dp; width: 160dp; height: 42dp; line-height: 38dp; font-family: Silkscreen; font-size: 18dp; border-width: 2dp; text-align: center; }
 
 /* The slider is a shared part. We draw hover, keyboard focus and a held

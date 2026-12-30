@@ -402,7 +402,11 @@ pub fn compose_menu(request: &MenuRequest) -> Result<Composition, String> {
         menu = document::add_class(&menu, "actions", "no-options");
     }
     let (menu, installed) = crate::lists::install(&manifest, &menu, &staged, &lists)?;
-    let menu = hotkeys.bound_words(&super::badges::place(&manifest, &menu)?)?;
+    let menu = hotkeys.bound_words(
+        &super::badges::place(&manifest, &menu)?,
+        request.target,
+        &manifest.words,
+    )?;
     super::contract::validate(&manifest, &menu, &staged.iter().collect::<Vec<_>>())?;
     // Where the game has HOTKEYS, each row must show every default binding
     // for its hotkey.
@@ -651,6 +655,7 @@ mod tests {
             ..request("native")
         });
         let staged = composed.text("menu.rml").unwrap();
+        assert!(staged.contains(r#"data-binding="fullscreen">ALT+ENTER</span>"#));
         let panel = staged.find("id=\"options-panel\"").expect("options panel");
         let controls = staged.find("id=\"controls\"").expect("controls entry");
         let actions = staged.find("id=\"actions\"").expect("pause actions");
@@ -668,6 +673,10 @@ mod tests {
             target: crate::packaging::ExportTarget::Macos,
             ..request("native")
         });
+        assert!(mac
+            .text("menu.rml")
+            .unwrap()
+            .contains(r#"data-binding="fullscreen">OPTION+RETURN</span>"#));
         let mac = mac.text("design.cfg").unwrap();
         assert!(mac.contains("screens = \"pause options controls hotkeys video restart reset data\""), "{mac}");
         assert!(cfg.contains("screen_button_options = \"options video-back\""));

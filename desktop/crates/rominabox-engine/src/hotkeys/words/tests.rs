@@ -53,12 +53,18 @@ fn a_hint_carries_the_words_of_the_hotkeys_it_names() {
 #[test]
 fn an_element_marked_data_binding_shows_the_words_of_its_binding() {
     let defaults = crate::builder::defaults().hotkeys.clone();
+    let bind = |markup| {
+        defaults.bound_words(
+            markup,
+            crate::packaging::ExportTarget::Macos,
+            &Default::default(),
+        )
+    };
     assert_eq!(
-        defaults
-            .bound_words(r#"<div>PRESS <span class="hint-key" data-binding="menu">ESC</span> TO PAUSE</div>"#)
+        bind(r#"<div>PRESS <span class="hint-key" data-binding="menu">ESC</span> TO PAUSE</div>"#)
             .unwrap(),
         r#"<div>PRESS <span class="hint-key" data-binding="menu">Esc</span> TO PAUSE</div>"#
     );
-    let refused = defaults.bound_words(r#"<span data-binding="pause"></span>"#).unwrap_err();
+    let refused = bind(r#"<span data-binding="pause"></span>"#).unwrap_err();
     assert!(refused.contains("names no hotkey 'pause'"), "{refused}");
 }
