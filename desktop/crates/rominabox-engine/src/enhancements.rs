@@ -364,6 +364,7 @@ pub fn profile(core: &Core, target: Target) -> Profile {
         }
         "dolphin" => {
             p.textures = Some(TextureAdapter::Dolphin);
+            p.options.push(("dolphin_osd_enabled", "disabled"));
             // On macOS we get a core context for Dolphin's OpenGL 3 request.
             // The legacy GLSL shaders in the gl driver cannot compile there.
             p.video = match target {
