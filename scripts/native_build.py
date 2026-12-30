@@ -567,13 +567,20 @@ def launcher_sources(platform: str) -> list[Path]:
     return [*platform_sources(LAUNCHER, platform), GAMEDATA / "game_data.c"]
 
 
-def launcher_theme() -> list[str]:
-    """Compile the launch cards with the default builder palette, independent of the game menu."""
+def brand_colours() -> dict[str, str]:
+    """Resolve the shared builder and launcher colours independently of the game menu."""
     default = json.loads((ROOT / "desktop/defaults.json").read_text(encoding="utf-8"))["palette"]
     palettes = json.loads((ROOT / "desktop/designs.json").read_text(encoding="utf-8"))["palettes"]
     brand = next(palette for palette in palettes if palette["id"] == default)
-    return [f"-DRIB_BRAND_{role.upper()}=0xff{int(brand[role].removeprefix('#'), 16):06x}u"
-            for role in ("background", "screen", "focus")]
+    roles = json.loads((ROOT / "desktop/brand.json").read_text(encoding="utf-8"))
+    palette = {**brand, **brand["tokens"]}
+    return {role: source if source.startswith("#") else palette[source] for role, source in roles.items()}
+
+
+def launcher_theme() -> list[str]:
+    """Pass the shared roles to GDI+ as opaque ARGB colours."""
+    return [f"-DRIB_BRAND_{role.upper()}=0xff{int(value.removeprefix('#'), 16):06x}u"
+            for role, value in brand_colours().items()]
 
 
 def launcher_includes(platform: str) -> list[str]:

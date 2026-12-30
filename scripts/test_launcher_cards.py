@@ -1,7 +1,6 @@
 """Build the windowless launcher card renderer for the supporting-folder tests."""
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import subprocess
 import sys
@@ -35,10 +34,7 @@ def verify(folder: Path) -> None:
     """Examine actual Windows pixels at 100%, 125% and 150% scaling."""
     from PIL import Image, ImageChops
 
-    palettes = json.loads((nb.ROOT / "desktop/designs.json").read_text(encoding="utf-8"))["palettes"]
-    default = json.loads((nb.ROOT / "desktop/defaults.json").read_text(encoding="utf-8"))["palette"]
-    brand = next(p for p in palettes if p["id"] == default)
-    ink = tuple(bytes.fromhex(brand["background"][1:]))
+    ink = tuple(bytes.fromhex(nb.brand_colours()["ink"][1:]))
     pictures = [Image.open(folder / f"{name}.png").convert("RGB") for name in NAMES]
     for image in pictures:
         if image.getpixel((1, 1)) != ink or image.getpixel((image.width-2, image.height-2)) != ink:

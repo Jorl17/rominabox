@@ -14,10 +14,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The default palette from desktop/designs.json, as in the builder. */
-#define INK RIB_BRAND_BACKGROUND
-#define PAPER 0xffffffffu
-#define BAR RIB_BRAND_SCREEN
+/* Shared roles from desktop/brand.json. */
+#define INK RIB_BRAND_INK
+#define PAPER RIB_BRAND_PAPER
+#define BAR RIB_BRAND_ACCENT
 
 /* The card in pixels at 96 dots per inch. */
 enum {
@@ -218,7 +218,7 @@ static void button(GpGraphics *g, const Look *look, float s, RECT bounds, const 
     if (hot && !down)
         fill(g, INK, r.X+shadow, r.Y+shadow, r.Width, r.Height);
     if (primary)
-        fill(g, hot || down ? RIB_BRAND_FOCUS : BAR, r.X, r.Y, r.Width, r.Height);
+        fill(g, hot || down ? RIB_BRAND_PANEL : BAR, r.X, r.Y, r.Width, r.Height);
     else {
         fill(g, INK, r.X, r.Y, r.Width, r.Height);
         fill(g, PAPER, r.X+s, r.Y+s, r.Width-2*s, r.Height-2*s);

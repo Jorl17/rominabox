@@ -13,27 +13,22 @@
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
   font-weight: 500;
-  /* What each colour is for, from the ROM-in-a-Box palette (--brand-*, the
-   * default palette in designs.json, which we set in main.tsx). */
-  --ink: var(--brand-background);
-  --paper: #ffffff;
-  --accent: var(--brand-screen);
+  /* main.tsx sets the shared colours from brand.json and the default palette. */
   --highlight: var(--brand-highlight);
   --highlight-shadow: var(--brand-background);
   --muted: var(--brand-rule);
   --line: var(--brand-background);
   --border: var(--brand-background);
-  --wash: #ffffff;
+  --wash: var(--paper);
   --wash-accent: var(--brand-highlight);
   --wash-error: #ffe1dc;
-  --panel: var(--brand-focus);
   --deep: var(--brand-bevel-dark);
   --focus: var(--brand-screen);
   --ok: #0b7a3e;
   --error: #c2241c;
   --warning: #8a4b00;
   --alert: #ef352c;
-  --on-accent: #ffffff;
+  --on-accent: var(--paper);
   --on-highlight: var(--brand-background);
 }
 
