@@ -170,6 +170,14 @@ fn updating_and_removing_a_game_respects_its_installed_or_portable_files() {
             fs::write(&choice, "declined").unwrap();
             nearby
         };
+        let staging = root.join("unpacked");
+        let runtime = local.join(unpack(app, &staging));
+        let runtimes = runtime.parent().unwrap();
+        fs::create_dir_all(runtimes).unwrap();
+        fs::rename(staging, &runtime).unwrap();
+        let other = runtimes.join(format!("{identity}-abcdef01")).join("Resources");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("game.json"), r#"{"identity":"1234567890abcdefabcdef12"}"#).unwrap();
         let before = files(&data);
         let original = fs::read(app).unwrap();
         let file = data.join("sonic.bin");
@@ -192,6 +200,8 @@ fn updating_and_removing_a_game_respects_its_installed_or_portable_files() {
         }
         library.uninstall(identity).unwrap();
         assert!(!app.exists() && !choice.exists());
+        assert!(!runtime.exists(), "left the extracted game at {}", runtime.display());
+        assert!(other.join("game.json").is_file());
         assert_eq!(fs::read_to_string(foreign).unwrap(), "keep");
         if installed {
             assert!(!data.exists());
