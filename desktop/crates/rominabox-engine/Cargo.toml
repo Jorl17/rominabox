@@ -6,6 +6,9 @@ homepage = "https://www.rominabox.app"
 repository = "https://github.com/Jorl17/rominabox"
 edition = "2021"
 
+[features]
+legacy-shoulder-hotkeys = []
+
 [dependencies]
 astc2dds = { git = "https://github.com/Jorl17/astc2dds", rev = "d2ad3d61d4fca4d712045ad703b9f747aedafcdd" }
 chd = "0.3"

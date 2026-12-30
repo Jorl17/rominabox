@@ -17,10 +17,10 @@ const megaDrive = withPads({
   "quick-load": ["pad:r2"],
 });
 const gameBoy = withPads({
-  "quick-save": ["pad:l"],
-  "quick-load": ["pad:r"],
-  "previous-slot": ["pad:l2"],
-  "next-slot": ["pad:r2"],
+  "quick-save": ["pad:l2"],
+  "quick-load": ["pad:r2"],
+  "previous-slot": ["pad:l"],
+  "next-slot": ["pad:r"],
 });
 
 describe("the hotkeys of a draft whose console changes", () => {
@@ -37,15 +37,16 @@ describe("the hotkeys of a draft whose console changes", () => {
       "previous-slot": [],
     };
     const swapped = swapPadDefaults(changed, megaDrive, gameBoy);
-    expect(swapped["quick-save"]).toEqual(["key:f2", "pad:select", "pad:l"]);
-    expect(swapped["quick-load"]).toEqual(["key:f4", "pad:r"]);
-    expect(swapped["previous-slot"]).toEqual(["pad:l2"]);
+    expect(swapped["quick-save"]).toEqual(["key:f2", "pad:select", "pad:l2"]);
+    expect(swapped["quick-load"]).toEqual(["key:f4", "pad:r2"]);
+    expect(swapped["previous-slot"]).toEqual(["pad:l"]);
   });
 
   it("add no default that another hotkey already has", () => {
     const changed = { ...megaDrive, menu: [...megaDrive.menu, "pad:l"] };
     const swapped = swapPadDefaults(changed, megaDrive, gameBoy);
     expect(swapped.menu).toContain("pad:l");
-    expect(swapped["quick-save"]).toEqual(["key:f2"]);
+    expect(swapped["previous-slot"]).toEqual(["key:f6"]);
+    expect(swapped["quick-save"]).toEqual(["key:f2", "pad:l2"]);
   });
 });

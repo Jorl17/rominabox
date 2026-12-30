@@ -578,23 +578,44 @@ pub(crate) fn read_defaults<'de, D: Deserializer<'de>>(deserializer: D) -> Resul
     deserializer.deserialize_map(Whole)
 }
 
-/// The pad bindings we add to the default keys in the builder for saving,
-/// loading and changing the slot, by the shoulder buttons with a meaning on
-/// the pads of a console. Save is on the left and load on the right. In each
-/// case we name the positions that must be in use and the ones that must be
-/// free, and we take the first case that fits. When none of L1, R1, L2 and R2
-/// has a meaning on the pads, we put save and load on L1 and R1, and the
-/// previous and the next slot on L2 and R2. When L1 and R1 have a meaning and
-/// L2 and R2 do not, we put save and load on L2 and R2. Otherwise we add no
-/// pad binding. We read every pad in the console's picker, because the player
-/// can switch pad in the game and a default must be free on each.
+/// Keep the same positions across consoles. A shortcut pair needs both
+/// buttons free on every controller variant, including after a pad switch.
+const SAVE_LOAD: &[(&str, &str)] = &[("quick-save", "l2"), ("quick-load", "r2")];
+#[cfg(not(feature = "legacy-shoulder-hotkeys"))]
+const CHANGE_SLOT: &[(&str, &str)] = &[("previous-slot", "l"), ("next-slot", "r")];
+
+#[cfg(not(feature = "legacy-shoulder-hotkeys"))]
+const SHOULDER_DEFAULTS: [ShoulderCase; 2] = [
+    ShoulderCase {
+        in_use: &[],
+        free: &["l2", "r2"],
+        placed: SAVE_LOAD,
+    },
+    ShoulderCase {
+        in_use: &[],
+        free: &["l", "r"],
+        placed: CHANGE_SLOT,
+    },
+];
+
+/// The adaptive layout moves saves to the bumpers if all four are free.
+#[cfg(feature = "legacy-shoulder-hotkeys")]
 const SHOULDER_DEFAULTS: [ShoulderCase; 2] = [
     ShoulderCase {
         in_use: &[],
         free: &["l", "r", "l2", "r2"],
-        placed: &[("quick-save", "l"), ("quick-load", "r"), ("previous-slot", "l2"), ("next-slot", "r2")],
+        placed: &[
+            ("quick-save", "l"),
+            ("quick-load", "r"),
+            ("previous-slot", "l2"),
+            ("next-slot", "r2"),
+        ],
     },
-    ShoulderCase { in_use: &["l", "r"], free: &["l2", "r2"], placed: &[("quick-save", "l2"), ("quick-load", "r2")] },
+    ShoulderCase {
+        in_use: &["l", "r"],
+        free: &["l2", "r2"],
+        placed: SAVE_LOAD,
+    },
 ];
 
 /// One case of `SHOULDER_DEFAULTS`. We name positions by their ids in
@@ -615,11 +636,13 @@ pub fn defaults_for(system: &str) -> Result<Hotkeys, String> {
         .collect();
     let in_use = |position: &&str| used.iter().any(|seen| seen == position);
     let mut hotkeys = crate::builder::defaults().hotkeys.clone();
-    let case = SHOULDER_DEFAULTS
+    let bindings = SHOULDER_DEFAULTS
         .iter()
-        .find(|case| case.in_use.iter().all(in_use) && !case.free.iter().any(in_use));
-    for (id, position) in case.map(|case| case.placed).unwrap_or_default() {
-        let hotkey = Hotkey::named(id).ok_or_else(|| format!("hotkeys.inc declares no hotkey {id}"))?;
+        .filter(|case| case.in_use.iter().all(in_use) && !case.free.iter().any(in_use))
+        .flat_map(|case| case.placed);
+    for (id, position) in bindings {
+        let hotkey =
+            Hotkey::named(id).ok_or_else(|| format!("hotkeys.inc declares no hotkey {id}"))?;
         hotkeys
             .lists
             .entry(hotkey)
