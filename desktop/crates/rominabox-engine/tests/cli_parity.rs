@@ -157,6 +157,27 @@ fn recommended_filters_prints_the_filters_the_builder_recommends() {
     assert!(!succeeded && printed.contains("no console is named nothing"), "{printed}");
 }
 
+#[test]
+fn recommended_filters_cover_every_console_and_lead_with_our_crt_on_tvs() {
+    for system in rominabox_engine::systems::registry() {
+        for name in [None, Some("Game (Europe)")] {
+            let request = json!({ "system": system.id, "catalogName": name });
+            let printed = result("recommended-filters", Some(&request));
+            let filters: Vec<String> = serde_json::from_value(printed["filters"].clone()).unwrap();
+            assert!(!filters.is_empty(), "{request}");
+            if filters.iter().any(|id| id.starts_with("crt-")) {
+                assert_eq!(filters[0], "rominabox-crt", "{request}");
+            }
+            if matches!(system.id.as_str(), "ps2" | "dreamcast" | "gamecube") {
+                assert!(filters.iter().any(|id| id == "sharp-bilinear-simple"), "{request}");
+                assert!(filters.iter().any(|id| id == "crt-easymode"), "{request}");
+                let royale = if name.is_some() { "crt-royale-pal" } else { "crt-royale" };
+                assert!(filters.iter().any(|id| id == royale), "{request}");
+            }
+        }
+    }
+}
+
 /// In `inspect_game` we look in the builder's cache, which the author
 /// never names. We cache nothing under this identifier and keep the
 /// lookup offline, so we identify the console from the header. The
