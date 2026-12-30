@@ -96,7 +96,7 @@ describe("the export's core pop-up", () => {
     expect(retry).toHaveBeenCalledTimes(1);
   });
 
-  it("does not appear when the export fetches nothing, and closes when it ends", () => {
+  it("closes when packaging resumes and stays hidden on a cache hit", () => {
     let notice: CoreNotice | null = null;
     for (const message of [
       "Checking export inputs",
@@ -110,7 +110,7 @@ describe("the export's core pop-up", () => {
     });
     expect(notice).toEqual({ kind: "fetching", downloading: 0, updating: 1 });
     notice = afterProgress(notice, step("Signing the local app"));
-    expect(notice?.kind).toBe("fetching");
+    expect(notice).toBeNull();
     expect(afterExport()).toBeNull();
     expect(afterExport(new Error("stage: something else"))).toBeNull();
   });

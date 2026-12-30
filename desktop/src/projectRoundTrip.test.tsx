@@ -1,13 +1,15 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ExportRequest } from "./bridge";
+import type { ExportProgress, ExportRequest, ExportResult } from "./bridge";
 
 // The desktop shell, answered here: we open the project below in the builder
 // and pass whatever we save to `saved`.
 const shell = vi.hoisted(() => ({
   opened: null as Omit<ExportRequest, "outputDir"> | null,
   saved: [] as ExportRequest[],
+  progress: (_event: ExportProgress) => {},
+  exportGame: vi.fn<() => Promise<ExportResult>>(),
 }));
 vi.mock("./bridge", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./bridge")>();
@@ -15,7 +17,12 @@ vi.mock("./bridge", async (importOriginal) => {
     ...actual,
     native: true,
     onNativeDrop: () => Promise.resolve(() => {}),
-    onExportProgress: () => Promise.resolve(() => {}),
+    onExportProgress: (progress: typeof shell.progress) => {
+      shell.progress = progress;
+      return Promise.resolve(() => {});
+    },
+    beforeExport: async () => ({ notice: [] }),
+    exportGame: shell.exportGame,
     onAboutRequested: () => Promise.resolve(() => {}),
     defaultDestination: () => Promise.resolve("/Games"),
     exportTarget: () => Promise.resolve("macos"),
@@ -115,8 +122,7 @@ function pressButton(container: HTMLElement, words: string) {
   act(() => button.click());
 }
 
-/** What we save in the builder after opening `opened` and going to Export. */
-async function reopenAndSave(opened: Omit<ExportRequest, "outputDir">) {
+async function openAtExport(opened: Omit<ExportRequest, "outputDir">) {
   shell.opened = opened;
   const container = document.createElement("div");
   document.body.append(container);
@@ -131,6 +137,11 @@ async function reopenAndSave(opened: Omit<ExportRequest, "outputDir">) {
   await settle();
   pressButton(container, "Export");
   await settle();
+  return container;
+}
+
+async function reopenAndSave(opened: Omit<ExportRequest, "outputDir">) {
+  const container = await openAtExport(opened);
   pressButton(container, "Save project");
   await settle();
   expect(shell.saved).toHaveLength(1);
@@ -140,6 +151,58 @@ async function reopenAndSave(opened: Omit<ExportRequest, "outputDir">) {
 }
 
 describe("a project in the builder", () => {
+  it("removes the core notice and backdrop before the rest of the export", async () => {
+    const container = await openAtExport({ ...everySetting, target: "macos" });
+    let finish!: (result: ExportResult) => void;
+    shell.exportGame.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    pressButton(container, "Create app");
+    await settle();
+    const fetching: ExportProgress = {
+      stage: "validate",
+      fraction: 0.01,
+      message: "Downloading 2 cores",
+      cores: { kind: "fetching", downloading: 2, updating: 0 },
+    };
+    act(() => shell.progress(fetching));
+    expect(container.querySelector(".pop-up-layer")?.textContent).toBe(
+      "Downloading 2 cores",
+    );
+    act(() =>
+      shell.progress({
+        stage: "validate",
+        fraction: 0.02,
+        message: "Checking export inputs",
+      }),
+    );
+    expect(container.querySelector(".export-progress")?.textContent).toContain(
+      "Checking export inputs",
+    );
+    expect(container.querySelector(".pop-up-layer")).toBeNull();
+    expect(container.textContent).not.toContain("Downloading 2 cores");
+    act(() =>
+      shell.progress({
+        stage: "stage",
+        fraction: 0.1,
+        message: "Copying the game runtime",
+      }),
+    );
+    expect(container.querySelector("progress")?.value).toBe(0.1);
+    await act(async () =>
+      finish({
+        appPath: "/Games/Example.app",
+        contentBytes: 1,
+        runtimeBytes: 2,
+        installedBytes: 3,
+      }),
+    );
+    act(() => shell.progress(fetching));
+    expect(container.querySelector(".pop-up-layer")).toBeNull();
+  });
+
   it("saves again with every setting it was opened with", async () => {
     expect(await reopenAndSave(everySetting)).toEqual({
       ...everySetting,
