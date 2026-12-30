@@ -50,6 +50,26 @@ static void enter_alone_does_not_toggle(void)
    expect_mask("enter alone", 0);
 }
 
+/* Windows can repeat Return without the modifier after Alt goes up.
+ * The player has not released Start and pressed it a second time. */
+static void release_alt_first(unsigned key)
+{
+   alt_enter_reset();
+   alt_enter_note(key, 1, ALT_ENTER_ALT);
+   expect_due("initial chord", 1);
+   alt_enter_note(308, 0, 0);
+   alt_enter_note(key, 1, 0);
+   expect_mask("repeat after releasing Alt", 1);
+   alt_enter_note(key, 1, ALT_ENTER_ALT);
+   expect_due("press Alt again while Return repeats", 0);
+   alt_enter_note(key, 0, 0);
+   expect_mask("release Return last", 0);
+   alt_enter_note(key, 1, 0);
+   expect_mask("next ordinary Return", 0);
+   expect_due("next ordinary Return", 0);
+   alt_enter_note(key, 0, 0);
+}
+
 /* Alt by itself is not the chord. The modifier arrives on Return. */
 static void alt_alone_does_not_toggle(void)
 {
@@ -130,6 +150,8 @@ int main(void)
 {
    alt_enter_toggles();
    enter_alone_does_not_toggle();
+   release_alt_first(ALT_ENTER_RETURN);
+   release_alt_first(ALT_ENTER_KP_RETURN);
    alt_alone_does_not_toggle();
    repeat_does_not_toggle_again();
    release_arms_the_next_press();
