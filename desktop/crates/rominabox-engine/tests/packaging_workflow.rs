@@ -508,6 +508,35 @@ fn an_export_under_test_cannot_reach_the_network() {
 }
 
 #[test]
+fn export_an_n64_game_with_framebuffer_effects_turned_off() {
+    let root = workspace();
+    let mut request = export_request(&root);
+    request.game.system = "n64".into();
+    request.game.rom = root.join("Game.z64");
+    let mut cartridge = [0; 64];
+    cartridge[..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+    cartridge[32..36].copy_from_slice(b"GAME");
+    fs::write(&request.game.rom, cartridge).unwrap();
+    let kit = &request.runtime_kit;
+    fs::write(kit.join("cores/mupen64plus_next_libretro.dylib"), b"core").unwrap();
+    fs::write(kit.join("licenses/mupen64plus_next.txt"), "Mupen64Plus").unwrap();
+    request.game.enhancements =
+        serde_json::from_str(r#"{"choices":{"framebufferEmulation":"False"}}"#).unwrap();
+
+    let result =
+        rominabox_engine::packaging::export_game(&request, &AtomicBool::new(false), |_| {})
+            .unwrap();
+    let resources = result.app_path.join("Contents/Resources");
+    let options =
+        fs::read_to_string(resources.join("core-options/Mupen64Plus-Next/Mupen64Plus-Next.opt"))
+            .unwrap();
+    assert_eq!(
+        config_value(&options, "mupen64plus-EnableFBEmulation"),
+        Some("False")
+    );
+}
+
+#[test]
 fn use_a_core_profile_and_hide_driver_messages_in_a_mac_gamecube_export() {
     let root = workspace();
     let mut request = export_request(&root);
