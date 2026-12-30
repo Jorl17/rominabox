@@ -508,6 +508,52 @@ fn an_export_under_test_cannot_reach_the_network() {
 }
 
 #[test]
+fn dreamcast_picks_the_region_from_the_disc_unless_overridden() {
+    let root = workspace();
+    let mut request = dreamcast_request(&root);
+    let table = Table::flycast("flycast_libretro.dylib", b"flycast-bytes", "\"1\"");
+    for expected in ["Default", "Japan"] {
+        request.output_dir = root.join(expected);
+        let result = rominabox_engine::packaging::export_game_fetching(
+            &request,
+            &AtomicBool::new(false),
+            |_| {},
+            &table,
+        )
+        .unwrap();
+        let options = fs::read_to_string(
+            result
+                .app_path
+                .join("Contents/Resources/core-options/Flycast/Flycast.opt"),
+        )
+        .unwrap_or_default();
+        assert_eq!(config_value(&options, "reicast_region"), Some(expected));
+        request.game.enhancements =
+            serde_json::from_str(r#"{"choices":{"region":"Japan"}}"#).unwrap();
+    }
+}
+
+#[test]
+fn a_region_override_reaches_the_exported_core_options() {
+    let root = workspace();
+    let mut request = export_request(&root);
+    request.game.enhancements = serde_json::from_str(r#"{"choices":{"region":"ntsc-j"}}"#).unwrap();
+    let result =
+        rominabox_engine::packaging::export_game(&request, &AtomicBool::new(false), |_| {})
+            .unwrap();
+    let options = fs::read_to_string(
+        result
+            .app_path
+            .join("Contents/Resources/core-options/Genesis Plus GX/Genesis Plus GX.opt"),
+    )
+    .unwrap();
+    assert_eq!(
+        config_value(&options, "genesis_plus_gx_region_detect"),
+        Some("ntsc-j")
+    );
+}
+
+#[test]
 fn export_an_n64_game_with_framebuffer_effects_turned_off() {
     let root = workspace();
     let mut request = export_request(&root);
