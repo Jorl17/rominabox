@@ -48,3 +48,5 @@ We read `inis/PCSX2.ini` under `PCSX2` in Documents on Windows or `~/Library/App
 To read just one INI, use `"source": {"kind":"file","path":"Game.ini"}`. For consoles with `settingsImport` set to `libretro`, choose a `.opt` file instead. You can include the current `enhancements` as `selection` and provide settings text as `edits` to apply last.
 
 Review `result.applied` and `result.skipped`. To accept the import, put `result.imported` in `enhancements.imported` in the export or project settings. Imported values take precedence over matching choices. We store only supported settings. We never include the source preferences file, paths from it or account details.
+
+For PlayStation 2, `gamePatches` in the available options gives the edition and its built-in patch groups. To select groups, copy the edition and the chosen names to `enhancements.gamePatches`. Use the separate widescreen and deinterlacing controls for those two options. The builder checks the edition and names again at export. Imported patch choices take precedence for the groups they name.

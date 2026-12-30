@@ -99,8 +99,7 @@ Build natively on each platform or [build Windows x64 on a Mac](../README.md#bui
 Use the same RetroArch commit for both kits. We publish kits with
 `scripts/publish_kit.py` and download the other platform's kit from the
 releases when needed. We build [chdman](build-chdman.md) for the builder
-only. Prepare [PCEE2](build-pcee2.md) separately for each PlayStation 2
-export target.
+only. The first PlayStation 2 export fetches the [pinned PCEE2 build](build-pcee2.md) for the target.
 
 The kit records the fork commit and the hash of the player. The macOS kit is
 made from a `macos-universal` build: its player contains an arm64 and an
@@ -192,7 +191,12 @@ directly under `system`, declare the directory and its source under
 Include only the declared directory in the launch plan. Never redirect
 the whole system folder. PCEE2 reads textures beside the disc directly.
 
-For these mappings we keep a per-game lock while playing or moving files.
+For cores that use the libretro file interface, map only the resource
+subdirectory through that interface. Flycast on Apple silicon reads the
+packaged Dreamcast textures this way without creating a link. The game
+keeps ordinary system files and saves in its writable storage.
+
+For native filesystem mappings we keep a per-game lock while playing or moving files.
 On macOS we create a symbolic link. On Windows we create a directory
 junction on the same computer, with read access to the target in the
 game’s sandbox. We keep the original files in one place. We remove the

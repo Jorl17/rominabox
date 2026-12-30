@@ -23,9 +23,11 @@ For the full list of features, see [rominabox.app](https://www.rominabox.app).
 
 On the **Menu** step, open **Advanced** to change how a game looks or plays. The choices depend on the console and the computers you want to play on. You can leave them alone.
 
-For PlayStation 2 you need a [prepared PCEE2 core](docs/build-pcee2.md#use-the-local-build) for Windows x64 or Apple silicon. Choose the BIOS you copied from your console. To sharpen 3D graphics, try a higher **Internal Resolution** under **Game graphics**.
+For PlayStation 2, choose the BIOS you copied from your console. You can make games for Windows x64 and Macs with Apple silicon. To sharpen 3D graphics, try a higher **Internal Resolution** under **Game graphics**. Check **Patches for this edition** for other changes available for your copy of the game.
 
 Drop an HD texture pack with the game, or choose one under **HD texture pack** on the **Details** step. For PCSX2 packs, use a folder or a ZIP without a password and keep the original PNG or DDS names. You can also drop an Android pack for ARMSX2 (`.tar.zst`). We convert it automatically on export. If both versions are available, use the PCSX2 pack for the best image quality.
+
+For Dreamcast on Macs with Apple silicon, choose the folder of replacement PNG or JPEG files for your game. Keep the original filenames.
 
 To use settings from PCSX2, open **Menu → Advanced → Game settings**. Choose **Use my PCSX2 settings** to combine global preferences with settings for this edition. You can also choose a file or paste settings. Review the changes before applying them. Imported settings take priority over your earlier choices. Remove the import to get those choices back.
 
@@ -76,7 +78,7 @@ uv run python scripts/build_builder.py
 
 The result is a signed `.app` on macOS and an installer on Windows. The builder includes [chdman](docs/build-chdman.md) for lossless disc compression. We compile it automatically for the computer running the builder, even when exporting for another platform. Neither the builder nor the games need Python to run.
 
-We download cores as needed for export. For PlayStation 2, [build PCEE2 and install the core and its licence](docs/build-pcee2.md) in the cache for each export target. We use a patched build for this console.
+The builder downloads each core on first use. For PlayStation 2 it checks the core and licence against the version pinned in this checkout. See [Building PCEE2](docs/build-pcee2.md) to use a local build or prepare release archives.
 
 ### Build Windows x64 on a Mac
 
