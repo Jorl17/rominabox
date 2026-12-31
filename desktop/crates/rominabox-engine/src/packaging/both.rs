@@ -53,7 +53,7 @@ pub fn export_for_both<F: FnMut(ExportProgress)>(
                 message: format!("{folder}: {}", event.message),
                 ..event
             })
-        }, &crate::cores::UreqTransport, &mut firmware)?;
+        }, &crate::cores::UreqTransport, &mut firmware, None)?;
         runtime_bytes += made.runtime_bytes;
         content_bytes = made.content_bytes;
         supporting_folder = supporting_folder.or(made.supporting_folder);

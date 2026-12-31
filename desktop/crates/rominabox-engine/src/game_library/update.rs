@@ -6,7 +6,7 @@
 use super::{Layout, Library};
 use crate::cores::Transport;
 use crate::packaging::{
-    check_windows_core, copy_tree, export_game, finish_macos_core, macos_app_targets, pack_windows_game, recipe,
+    check_windows_core, copy_tree, rebuild_game, finish_macos_core, macos_app_targets, pack_windows_game, recipe,
     resolve_cached, seal_macos_app, unpack_windows_game, ExportRequest, ExportTarget, UnpackedWindowsGame,
 };
 use crate::target::Target;
@@ -318,16 +318,19 @@ impl Library {
         let opened = Opened::open(self.layout, &app, &work)?;
         let resources = opened.resources();
         let mut recipe = own_recipe(&resources, identity)?;
-        if let Layout::Windows = self.layout {
-            if let Some(root) = crate::packaging::supporting::resolve(&resources, &app, &self.root, identity)? {
-                let content = resources.join("content");
-                for path in std::iter::once(&mut recipe.game.rom).chain(recipe.game.files.added.iter_mut())
-                    .chain(recipe.game.enhancements.texture_pack.iter_mut()) {
-                    if let Ok(relative) = path.strip_prefix(&content) {
-                        *path = root.join(relative);
-                    }
+        let existing = match self.layout {
+            Layout::Windows => crate::packaging::supporting::resolve(&resources, &app, &self.root, identity)?,
+            Layout::Macos => None,
+        };
+        if let Some(folder) = &existing {
+            let content = resources.join("content");
+            for path in std::iter::once(&mut recipe.game.rom)
+                .chain(recipe.game.files.added.iter_mut())
+                .chain(recipe.game.enhancements.texture_pack.iter_mut())
+            {
+                if let Ok(relative) = path.strip_prefix(&content) {
+                    *path = folder.root.join(relative);
                 }
-                recipe.game.windows_content.layout = crate::packaging::ContentLayout::Folder;
             }
         }
         let core = resources.join(game_manifest(&resources)?["core"].as_str().unwrap_or_default());
@@ -341,7 +344,7 @@ impl Library {
             }
         }
         let request = rebuild_request(recipe, platform, &work, kit, Some(core), Some(cache));
-        let made = export_game(&request, &AtomicBool::new(false), |_| {}).map_err(|error| error.message)?;
+        let made = rebuild_game(&request, existing).map_err(|error| error.message)?;
         work.replace(&made.app_path, &app)
     }
 }

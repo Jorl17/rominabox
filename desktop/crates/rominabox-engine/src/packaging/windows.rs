@@ -46,10 +46,15 @@ pub(super) struct WindowsPackager {
     identity: String,
     preferences: super::WindowsContent,
     supporting: Option<PathBuf>,
+    existing: Option<super::supporting::Existing>,
 }
 
 impl WindowsPackager {
     const TARGET: Target = Target::WindowsX86_64;
+
+    pub(super) fn new(existing: Option<super::supporting::Existing>) -> Self {
+        Self { existing, ..Self::default() }
+    }
 }
 
 impl Packager for WindowsPackager {
@@ -150,6 +155,10 @@ impl Packager for WindowsPackager {
         Ok(())
     }
 
+    fn existing_content(&self) -> Option<&super::supporting::Existing> {
+        self.existing.as_ref()
+    }
+
     fn supporting_folder(&self) -> Option<&Path> {
         self.supporting.as_deref()
     }
@@ -222,6 +231,12 @@ impl WindowsPackager {
     ) -> Result<PathBuf, ExportError> {
         let program = staging.join(name);
         let runtime = super::launch_plan::runtime_folder(&self.identity);
+        if let Some(existing) = &self.existing {
+            let index = self.resources.join(super::supporting::INDEX);
+            fs::write(&index, &existing.index).map_err(|e| ExportError::io(ErrorStage::Stage, &index, e))?;
+            super::windows_pack::pack(app, &self.launcher, &runtime, &program, cancelled)?;
+            return Ok(program);
+        }
         let content = self.resources.join("content");
         let embedded = self.preferences.layout == super::ContentLayout::Automatic
             && super::windows_pack::fits(app, &self.launcher, budget, cancelled)?

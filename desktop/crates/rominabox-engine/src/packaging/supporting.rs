@@ -158,10 +158,10 @@ fn marked(root: &Path, marker: &str) -> bool {
         && fs::read_to_string(root.join(MARKER)).as_deref().ok() == Some(marker)
 }
 
-fn matches_folder(root: &Path, marker: &str, records: &str) -> bool {
-    if !marked(root, marker) {
-        return false;
-    }
+// Only compare file samples when choosing between two copies with the same
+// marker. An engine update never replaces either copy or issues a new marker.
+fn matches_folder(root: &Path, records: &str, compare_samples: bool) -> bool {
+    let mut directories = std::collections::HashSet::new();
     records.lines().all(|record| {
         let mut fields = record.splitn(4, '\t');
         let Some(size) = fields.next().and_then(|s| s.parse::<u64>().ok()) else {
@@ -177,15 +177,36 @@ fn matches_folder(root: &Path, marker: &str, records: &str) -> bool {
         let mut parts = name.split('/').peekable();
         while let Some(part) = parts.next() {
             path.push(part);
-            if !valid_name(part) || !regular(&path, parts.peek().is_some()) {
+            if !valid_name(part) {
+                return false;
+            }
+            if parts.peek().is_some() && directories.insert(path.clone()) && !regular(&path, true) {
                 return false;
             }
         }
-        fs::metadata(&path).is_ok_and(|m| m.len() == size)
-            && windows_pack::ends_of(&path, size).is_ok_and(|bytes| {
+        fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && !crate::files::linked(&m) && m.len() == size)
+            && (!compare_samples || windows_pack::ends_of(&path, size).is_ok_and(|bytes| {
                 bytes.iter().map(|b| format!("{b:02x}")).collect::<String>() == expected
-            })
+            }))
     })
+}
+
+/// Only an installed game with a matching folder can supply this to the packager.
+#[derive(Debug)]
+pub(crate) struct Existing {
+    pub(crate) root: PathBuf,
+    pub(super) index: String,
+}
+
+impl Existing {
+    pub(super) fn texture_path(&self, game: &crate::game::Game) -> Result<Option<PathBuf>, ExportError> {
+        game.enhancements.texture_pack.as_ref().map(|pack| {
+            let path = pack.strip_prefix(&self.root).map_err(|_| {
+                ExportError::new(ErrorStage::Validate, "The texture folder is outside the game's Data folder.")
+            })?;
+            Ok(Path::new("content").join(path))
+        }).transpose()
+    }
 }
 
 /// Resolve the same files for a rebuild as at launch, even for a renamed program.
@@ -194,7 +215,7 @@ pub(crate) fn resolve(
     program: &Path,
     local: &Path,
     identity: &str,
-) -> Result<Option<PathBuf>, String> {
+) -> Result<Option<Existing>, String> {
     let index = resources.join(INDEX);
     let invalid = || "The list of game files is damaged. Restore the original game.".to_string();
     let text = match fs::read_to_string(&index) {
@@ -216,18 +237,18 @@ pub(crate) fn resolve(
     }
     let marker = fields[..3].join("\t");
     let sibling = program.with_file_name(name);
-    if matches_folder(&sibling, &marker, records) {
-        return Ok(Some(sibling));
-    }
     let mut installed = local.to_path_buf();
-    for part in ["ROM-in-a-Box", "Content", game, id] {
+    let has_install = ["ROM-in-a-Box", "Content", game, id].into_iter().all(|part| {
         installed.push(part);
-        if !regular(&installed, true) {
-            break;
-        }
-        if part == *id && matches_folder(&installed, &marker, records) {
-            return Ok(Some(installed));
-        }
+        regular(&installed, true)
+    }) && marked(&installed, &marker);
+    let nearby = marked(&sibling, &marker);
+    let compare_samples = nearby && has_install;
+    if nearby && matches_folder(&sibling, records, compare_samples) {
+        return Ok(Some(Existing { root: sibling, index: text }));
+    }
+    if has_install && matches_folder(&installed, records, compare_samples) {
+        return Ok(Some(Existing { root: installed, index: text }));
     }
     Err(format!(
         "Put the original “{name}” folder beside the game and try again."
@@ -444,7 +465,7 @@ mod tests {
         let other = make(b"other", "Other.exe");
         let sibling = make(b"track", "Original.exe");
         let program = root.join("Renamed.exe");
-        let find = || resolve(&resources, &program, &root, GAME).map(Option::unwrap);
+        let find = || resolve(&resources, &program, &root, GAME).map(|found| found.unwrap().root);
         assert_eq!(find().unwrap(), sibling);
         let id = fs::read_to_string(sibling.join(MARKER)).unwrap();
         let installed = root

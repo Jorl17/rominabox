@@ -378,7 +378,15 @@ pub fn export_game_fetching<F>(
 where
     F: FnMut(ExportProgress),
 {
-    export_with_firmware(request, cancelled, progress, transport, &mut None)
+    export_with_firmware(request, cancelled, progress, transport, &mut None, None)
+}
+
+/// Rebuild the runtime from the recipe without re-authoring external content.
+pub(crate) fn rebuild_game(
+    request: &ExportRequest,
+    existing: Option<supporting::Existing>,
+) -> Result<ExportResult, ExportError> {
+    export_with_firmware(request, &AtomicBool::new(false), |_| {}, &crate::cores::UreqTransport, &mut None, existing)
 }
 
 fn export_with_firmware<F>(
@@ -387,6 +395,7 @@ fn export_with_firmware<F>(
     mut progress: F,
     transport: &dyn crate::cores::Transport,
     download: &mut Option<firmware::Download>,
+    existing: Option<supporting::Existing>,
 ) -> Result<ExportResult, ExportError>
 where
     F: FnMut(ExportProgress),
@@ -415,7 +424,7 @@ where
         0.02,
         "Checking export inputs",
     );
-    let mut packager = packager_for(&request.game.target, &targets);
+    let mut packager = packager_for(&request.game.target, &targets, existing);
     validate_request(request, resolved.as_ref(), &targets, &*packager)?;
     check_cancelled(cancelled)?;
     if let Some(source) = crate::systems::find(&request.game.system)
@@ -439,10 +448,10 @@ where
 }
 
 /// The packager for an app for `target` that runs on `targets`.
-fn packager_for(target: &ExportTarget, targets: &[Target]) -> Box<dyn Packager> {
+fn packager_for(target: &ExportTarget, targets: &[Target], existing: Option<supporting::Existing>) -> Box<dyn Packager> {
     match target {
         ExportTarget::Macos => Box::new(MacosPackager::for_targets(targets)),
-        ExportTarget::Windows => Box::new(WindowsPackager::default()),
+        ExportTarget::Windows => Box::new(WindowsPackager::new(existing)),
     }
 }
 
@@ -498,6 +507,10 @@ trait Packager {
     ) -> Result<(), ExportError>;
     /// The bytes of the app that are the runtime rather than the game.
     fn runtime_bytes(&self) -> Result<u64, ExportError>;
+    /// A folder already owned by the game. It stays outside the export workspace.
+    fn existing_content(&self) -> Option<&supporting::Existing> {
+        None
+    }
     /// Immutable game files that must travel beside the launcher.
     fn supporting_folder(&self) -> Option<&Path> {
         None
@@ -574,7 +587,10 @@ where
     }
     let content_directory = resources.join("content");
     let profile = crate::enhancements::profile(selected_core,targets[0]);
-    let texture_path = enhancements::textures(request, &profile, &collected_content, &content_directory, cancelled, progress)?;
+    let texture_path = match packager.existing_content() {
+        Some(folder) => folder.texture_path(&request.game)?,
+        None => enhancements::textures(request, &profile, &collected_content, &content_directory, cancelled, progress)?,
+    };
     stage_played_patches(&collected_content.played_patches, &request.game.rom, &resources.join(shipped!(Patches).0))?;
     // We ship the design's fonts in the menu stage, with the menu or the splash.
     let fonts = if request.game.show_menu || request.game.splash {
@@ -670,8 +686,11 @@ where
         )?,
     };
     packager.install_launcher(&request.runtime_kit)?;
-    let collected_content = enhancements::stage(request, &profile, collected_content,
-        &app, &content_directory, cancelled, progress)?;
+    let collected_content = if packager.existing_content().is_some() {
+        collected_content
+    } else {
+        enhancements::stage(request, &profile, collected_content, &app, &content_directory, cancelled, progress)?
+    };
     let rom_relative = Path::new("content").join(&collected_content.entrypoint);
     write_launch_plan(
         &resources.join(app_file!(Plan)),
