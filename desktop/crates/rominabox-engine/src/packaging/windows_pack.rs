@@ -513,6 +513,8 @@ fn safe_path(name: &str) -> bool {
 
 fn decode(file: &mut File, [offset, packed, size]: [u64; 3], whole: [u8; 32], mut out: impl Write) -> io::Result<()> {
     file.seek(SeekFrom::Start(offset))?;
+    #[cfg(test)]
+    core_update_tests::DECODED.set(core_update_tests::DECODED.get() + size);
     let mut decoder = ruzstd::decoding::StreamingDecoder::new(file.take(packed))
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     let mut digest = Sha256::new();
@@ -601,6 +603,9 @@ pub(crate) fn packed_runtime(program: &Path) -> Option<String> {
     file.read_exact(&mut runtime).ok()?;
     String::from_utf8(runtime).ok()
 }
+
+#[cfg(test)]
+mod core_update_tests;
 
 #[cfg(test)]
 mod tests {

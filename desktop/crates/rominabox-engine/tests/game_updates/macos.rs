@@ -249,3 +249,40 @@ fn a_local_build_needs_the_core_and_its_notices_on_export_and_update() {
     assert_eq!(fs::read(resources.join("game-core.dylib")).unwrap(), installed);
     assert_eq!(fs::read_to_string(&notice).unwrap(), "second build");
 }
+
+#[test]
+fn core_updates_check_each_source_once_before_copying_apps() {
+    use std::cell::RefCell;
+    struct Mirror {
+        parent: PathBuf,
+        checks: RefCell<Vec<String>>,
+        staged: RefCell<Vec<String>>,
+    }
+    impl Transport for Mirror {
+        fn head(&self, url: &str) -> Result<Version, ()> {
+            self.checks.borrow_mut().push(url.to_owned());
+            for folder in left_work(&self.parent) {
+                for file in fs::read_dir(self.parent.parent().unwrap().join(folder)).unwrap().flatten() {
+                    if file.path().extension().is_some_and(|ext| ext == "app") {
+                        self.staged.borrow_mut().push(file.file_name().to_string_lossy().into_owned());
+                    }
+                }
+            }
+            Err(())
+        }
+
+        fn get(&self, _url: &str) -> Result<Response, ()> { Err(()) }
+    }
+
+    let root = workspace();
+    let (library, app, identity, kit) = installed_game(&root);
+    let mirror = Mirror { parent: app.clone(), checks: Default::default(), staged: Default::default() };
+    let update = || library.update_core(&identity, &kit, &cache(&root), &mirror);
+    assert_eq!(update(), Ok(CoreUpdate::Current));
+    let first = mirror.checks.borrow().len();
+    assert!(first > 0);
+    assert_eq!(update(), Ok(CoreUpdate::Current));
+    assert_eq!((mirror.staged.borrow().len(), mirror.checks.borrow().len()), (0, first),
+        "no .app staging before comparison, and one lookup per source in the batch");
+    assert!(left_work(&app).is_empty());
+}

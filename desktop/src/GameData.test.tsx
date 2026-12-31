@@ -40,6 +40,10 @@ vi.mock("./bridge", async (importOriginal) => {
     resetGameData: called("resetGameData", () => undefined),
     uninstallGame: called("uninstallGame", () => undefined),
     playGame: called("playGame", () => undefined),
+    beginCoreUpdates: called("beginCoreUpdates", () => ({
+      rid: 7,
+      close: called("endCoreUpdates", () => undefined),
+    })),
     updateCore: called("updateCore", () => engine.coreUpdate),
     updateEngine: called("updateEngine", () => undefined),
   };
@@ -401,6 +405,19 @@ describe("the Installed games section", () => {
       }
     },
   );
+
+  it("shares one core check across the batch and closes it afterwards", async () => {
+    engine.games.push(game("dddd", "Another game"));
+    await shown();
+    await click(await menuItem("Update every game", "Update all cores"));
+    await click(button("Update all cores"));
+    expect(asked("beginCoreUpdates")).toEqual([[]]);
+    expect(asked("updateCore")).toEqual([
+      ["aaaa", 7],
+      ["dddd", 7],
+    ]);
+    expect(asked("endCoreUpdates")).toEqual([[]]);
+  });
 
   it("can stop a batch after the current game without interrupting its update", async () => {
     const api = await import("./bridge");
