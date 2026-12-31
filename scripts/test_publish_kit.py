@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import sys
 import zipfile
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -41,6 +42,24 @@ def main() -> int:
                 failures.append(f"holds {packed.namelist()}")
         if publish_kit.checked(archive) != ("windows", "1dc041423fc6"):
             failures.append("a packed archive is not accepted for upload")
+        mac = publish_kit.pack(made_kit(root / "mac", "macos", PLAYER), root / "out")
+        other = publish_kit.pack(made_kit(root / "other", "macos", "a" * 40), root / "out")
+        with patch.object(publish_kit, "gh") as github:
+            for pair in [[archive, other], [archive, archive]]:
+                try:
+                    publish_kit.upload(pair)
+                except SystemExit as error:
+                    if "same player" not in str(error):
+                        failures.append(f"unexpected refusal: {error}")
+                else:
+                    failures.append("accepted mismatched kits for publication")
+                if github.called:
+                    failures.append("contacted GitHub before validating both kits")
+                github.reset_mock()
+            publish_kit.upload([archive, mac])
+            uploaded = [call.args[3] for call in github.call_args_list if call.args[:2] == ("release", "upload")]
+            if uploaded != [str(archive), str(mac)]:
+                failures.append(f"unexpected kit uploads: {uploaded}")
         renamed = archive.rename(root / "out" / "macos-1dc041423fc6.zip")
         try:
             publish_kit.checked(renamed)
