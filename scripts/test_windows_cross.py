@@ -98,6 +98,7 @@ def main() -> None:
         raise SystemExit("The cross-build staged a kit for another platform")
     for entry in native_build.recipe()["kit"][target]["files"].values():
         check_x64(kit / entry["at"])
+    check_x64(kit / "editor/editor-install.exe")
     check_x64(native_build.preview_resource(target, resources))
     designs = json.loads((build_windows.ROOT / "desktop/designs.json").read_text(encoding="utf-8"))
     count = len(designs["designs"]) * len(designs["palettes"])
