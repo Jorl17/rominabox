@@ -3,6 +3,7 @@ platform can download it.
 
     uv run python scripts/publish_kit.py pack [KIT] [FOLDER]    # default KIT: desktop/src-tauri/resources/runtime
     uv run python scripts/publish_kit.py upload ARCHIVE...
+    uv run python scripts/publish_kit.py upload-pair MAC_ARCHIVE WINDOWS_ARCHIVE
 
 With `pack`, we write `<platform>-<player>.zip` into FOLDER (default
 work/kits) and print its path. KIT is a kit made with scripts/build_kit.py on
@@ -11,6 +12,7 @@ its RetroArch was built from, as recorded in the kit's manifest. The kit's
 files are at the root of the archive, each with its Unix permissions, so the
 programs of a Mac kit stay executable when someone unpacks it on a Mac.
 
+Use `upload-pair` before publishing a builder. It requires both platforms.
 With `upload`, we publish archives made with `pack` as assets of the release
 `kit-<player>` in the repository named in the engine package's Cargo.toml.
 We create the release when it does not exist and replace an asset with the
@@ -84,10 +86,13 @@ def gh(*arguments: str, check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(["gh", *arguments], capture_output=True, text=True, check=check)
 
 
-def upload(archives: list[Path]) -> None:
+def upload(archives: list[Path], *, require_pair: bool = False) -> None:
+    kits = [checked(archive) for archive in archives]
+    if require_pair or len(kits) > 1:
+        if sorted(platform for platform, _ in kits) != ["macos", "windows"] or len({rev for _, rev in kits}) != 1:
+            raise SystemExit("Provide a Mac kit and a Windows kit built from the same player.")
     repo = repository()
-    for archive in archives:
-        platform, player = checked(archive)
+    for archive, (platform, player) in zip(archives, kits, strict=True):
         tag = f"kit-{player}"
         if gh("release", "view", tag, "--repo", repo, check=False).returncode != 0:
             gh("release", "create", tag, "--repo", repo, "--latest=false", "--title", f"Runtime kits for player {player}",
@@ -103,8 +108,8 @@ def main() -> int:
         folder = Path(sys.argv[3]) if len(sys.argv) > 3 else ARCHIVES
         print(pack(kit, folder))
         return 0
-    if len(sys.argv) >= 3 and sys.argv[1] == "upload":
-        upload([Path(name) for name in sys.argv[2:]])
+    if len(sys.argv) >= 3 and sys.argv[1] in ("upload", "upload-pair"):
+        upload([Path(name) for name in sys.argv[2:]], require_pair=sys.argv[1] == "upload-pair")
         return 0
     raise SystemExit(__doc__)
 

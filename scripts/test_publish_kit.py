@@ -45,9 +45,9 @@ def main() -> int:
         mac = publish_kit.pack(made_kit(root / "mac", "macos", PLAYER), root / "out")
         other = publish_kit.pack(made_kit(root / "other", "macos", "a" * 40), root / "out")
         with patch.object(publish_kit, "gh") as github:
-            for pair in [[archive, other], [archive, archive]]:
+            for pair in [[archive, other], [archive, archive], [archive], [mac]]:
                 try:
-                    publish_kit.upload(pair)
+                    publish_kit.upload(pair, require_pair=True)
                 except SystemExit as error:
                     if "same player" not in str(error):
                         failures.append(f"unexpected refusal: {error}")
@@ -56,7 +56,7 @@ def main() -> int:
                 if github.called:
                     failures.append("contacted GitHub before validating both kits")
                 github.reset_mock()
-            publish_kit.upload([archive, mac])
+            publish_kit.upload([archive, mac], require_pair=True)
             uploaded = [call.args[3] for call in github.call_args_list if call.args[:2] == ("release", "upload")]
             if uploaded != [str(archive), str(mac)]:
                 failures.append(f"unexpected kit uploads: {uploaded}")
