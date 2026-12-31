@@ -178,12 +178,25 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
     fs::copy(from, to).map(drop).map_err(|error| format!("We could not copy {} to {}: {error}", from.display(), to.display()))
 }
 
+#[derive(Clone)]
+struct CoreSource {
+    binary: PathBuf,
+    licence: PathBuf,
+}
+
+impl CoreSource {
+    fn new(binary: PathBuf, kit: &Path, cache: &Path, core: &GameCore) -> Self {
+        let licence = resolve_cached(kit, Some(cache), &Path::new("licenses").join(&core.core.license_file));
+        Self { binary, licence }
+    }
+}
+
 /// One update operation. Each component and architecture is checked once.
 /// Dropping the batch discards the results, including any network failures.
 pub struct CoreUpdates {
     kit: PathBuf,
     cache: PathBuf,
-    sources: BTreeMap<(String, Target), Result<PathBuf, String>>,
+    sources: BTreeMap<(String, Target), Result<CoreSource, String>>,
     checked: BTreeMap<PathBuf, [u8; 32]>,
 }
 
@@ -203,7 +216,7 @@ impl CoreUpdates {
         let sources = &mut self.sources;
         let kit = &self.kit;
         let cache = &self.cache;
-        library.apply_core(identity, kit, cache, &mut self.checked, |core, targets| {
+        library.apply_core(identity, kit, &mut self.checked, |core, targets| {
             targets.iter().map(|&target| {
                 let key = (core.core.component.clone(), target);
                 let result = sources.entry(key).or_insert_with(|| {
@@ -221,9 +234,9 @@ impl CoreUpdates {
                     };
                     crate::export_cores::prepare(&[wanted], transport, |_| {})
                         .map_err(|_| "We could not download the core. Try again later.".to_owned())?;
-                    Ok(resolve_cached(kit, Some(&cache), &relative))
+                    Ok(CoreSource::new(resolve_cached(kit, Some(&cache), &relative), kit, &cache, core))
                 });
-                result.clone().map(|path| (target, path))
+                result.clone().map(|source| (target, source))
             }).collect()
         })
     }
@@ -249,7 +262,11 @@ impl Library {
         cache: &Path,
         newest: impl FnOnce(&GameCore, &[Target]) -> Result<Vec<(Target, PathBuf)>, String>,
     ) -> Result<CoreUpdate, String> {
-        self.apply_core(identity, kit, cache, &mut BTreeMap::new(), newest)
+        self.apply_core(identity, kit, &mut BTreeMap::new(), |core, targets| {
+            Ok(newest(core, targets)?.into_iter()
+                .map(|(target, path)| (target, CoreSource::new(path, kit, cache, core)))
+                .collect())
+        })
     }
 
     /// Put the core `newest` gives for the game `identity` into the game,
@@ -259,9 +276,8 @@ impl Library {
         &self,
         identity: &str,
         kit: &Path,
-        cache: &Path,
         checked: &mut BTreeMap<PathBuf, [u8; 32]>,
-        newest: impl FnOnce(&GameCore, &[Target]) -> Result<Vec<(Target, PathBuf)>, String>,
+        newest: impl FnOnce(&GameCore, &[Target]) -> Result<Vec<(Target, CoreSource)>, String>,
     ) -> Result<CoreUpdate, String> {
         let (app, _guard) = self.app_to_change(identity, "update")?;
         let mut pack = match self.layout {
@@ -274,15 +290,14 @@ impl Library {
         };
         let target = *targets.first().ok_or("The game runs on no computer we know.")?;
         let core = GameCore::read(manifest, target)?;
-        let builds = newest(&core, &targets)?;
-        let artifact = core.core.artifact_for(target).ok_or("The game has an unknown core.")?;
-        let cache = crate::cores::release::cache(cache, &core.core.component, artifact);
+        let sources = newest(&core, &targets)?;
         let licence_name = &core.core.license_file;
-        let licence = resolve_cached(kit, Some(&cache), &Path::new("licenses").join(licence_name));
+        let licence = &sources.first().ok_or("The game has no core.")?.1.licence;
         if let Some(pack) = pack {
-            let [(Target::WindowsX86_64, source)] = builds.as_slice() else {
+            let [(Target::WindowsX86_64, source)] = sources.as_slice() else {
                 return Err("A Windows game has one core.".into());
             };
+            let source = &source.binary;
             let expected = match checked.get(source) {
                 Some(hash) => *hash,
                 None => {
@@ -297,12 +312,13 @@ impl Library {
             }
             let work = Work::beside(&app)?;
             let program = work.path.join("game.exe");
-            pack.replace_core(source, expected, licence_name, &licence, &program)?;
+            pack.replace_core(source, expected, licence_name, licence, &program)?;
             work.replace(&program, &app)?;
         } else {
             // Compare the signed, relocated library. Raw downloads differ from the installed bytes.
             let work = Work::beside(&app)?;
             let finished = work.path.join(&core.file);
+            let builds: Vec<_> = sources.iter().map(|(target, source)| (*target, source.binary.clone())).collect();
             finish_macos_core(&builds, &finished, &app, core.system_name).map_err(|e| e.message)?;
             if digest(&finished)? == digest(&app.join("Contents/Resources").join(&core.file))? {
                 return Ok(CoreUpdate::Current);
@@ -312,7 +328,7 @@ impl Library {
             copy(&finished, &resources.join(&core.file))?;
             let shipped = resources.join("Legal/Licenses").join(licence_name);
             if licence.is_file() && shipped.is_file() {
-                copy(&licence, &shipped)?;
+                copy(licence, &shipped)?;
             }
             let recipe = own_recipe(&resources, identity)?;
             let request = rebuild_request(recipe, ExportTarget::Macos, &work, kit, None, None);

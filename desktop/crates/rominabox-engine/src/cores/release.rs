@@ -40,10 +40,6 @@ fn selected(root: &Path, component: &str, filename: &str) -> Option<(Release, Pa
     Some((pin, directory))
 }
 
-pub(crate) fn cache(root: &Path, component: &str, filename: &str) -> PathBuf {
-    selected(root, component, filename).map_or_else(|| root.to_owned(), |(_, folder)| folder)
-}
-
 fn matches(path: &Path, expected: &str) -> bool {
     let Ok(mut file) = fs::File::open(path) else {
         return false;
