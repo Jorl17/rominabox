@@ -210,3 +210,37 @@ fn updating_and_removing_a_game_respects_its_installed_or_portable_files() {
         }
     }
 }
+
+#[test]
+fn engine_update_reuses_external_content_without_reading_the_cartridge() {
+    let root = workspace();
+    let mut request = export_request_from(&root, windows_kit(&root));
+    request.game.target = ExportTarget::Windows;
+    request.game.windows_content.layout = rominabox_engine::packaging::ContentLayout::Folder;
+    let made = rominabox_engine::packaging::export_game(&request, &AtomicBool::new(false), |_| {}).unwrap();
+    let data = request.output_dir.join(made.supporting_folder.unwrap());
+    let before = root.join("before");
+    unpack(&made.app_path, &before);
+    let index = fs::read_to_string(before.join("Resources/Content.index")).unwrap();
+    let identity = index.split('\t').nth(1).unwrap();
+    let library = Library::at(root.join("local"), Layout::Windows);
+    install(&library, &made.app_path, identity, "rings");
+    let rom = data.join("sonic.bin");
+    #[cfg(target_os = "macos")]
+    let accessed = {
+        let times = fs::FileTimes::new().set_accessed(std::time::UNIX_EPOCH);
+        fs::File::open(&rom).unwrap().set_times(times).unwrap();
+        rom.metadata().unwrap().accessed().unwrap()
+    };
+    let profile = files(&request.runtime_kit).into_keys().find(|p| p.ends_with("pad.cfg")).unwrap();
+    fs::write(request.runtime_kit.join(profile), "input_device = \"new engine\"\n").unwrap();
+    library.update_engine(identity, &request.runtime_kit).unwrap();
+    #[cfg(target_os = "macos")]
+    assert_eq!(rom.metadata().unwrap().accessed().unwrap(), accessed,
+        "an engine update read the external cartridge");
+    let after = root.join("after");
+    unpack(&made.app_path, &after);
+    assert_eq!(fs::read_to_string(after.join("Resources/Content.index")).unwrap(), index);
+    assert!(files(&after).values().any(|b| b == b"input_device = \"new engine\"\n"));
+    assert_eq!(fs::read(&rom).unwrap(), b"RIBtest");
+}

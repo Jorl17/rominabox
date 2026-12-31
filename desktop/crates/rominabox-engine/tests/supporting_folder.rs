@@ -510,3 +510,63 @@ mod bios {
         assert!(made.app_path.exists());
     }
 }
+
+#[test]
+fn engine_update_reuses_the_original_disc_and_texture_index() {
+    use rominabox_engine::game_data::{write_manifest, Game};
+    use rominabox_engine::game_library::{Layout, Library};
+
+    let root = workspace();
+    let mut request = disc_game(&root);
+    let pack = root.join("HD/replacements");
+    fs::create_dir_all(&pack).unwrap();
+    let image = "aabbccdd-00001111.png";
+    image::RgbaImage::new(8, 8).save(pack.join(image)).unwrap();
+    request.game.enhancements.texture_pack = Some(pack);
+    let export = export_game(&request, &AtomicBool::new(false), |_| {}).unwrap();
+    let data = request.output_dir.join(export.supporting_folder.unwrap());
+    let before = root.join("before");
+    unpack(&export.app_path, &before);
+    let resources = before.join("Resources");
+    let index = fs::read_to_string(resources.join("Content.index")).unwrap();
+    let identity = index.split('\t').nth(1).unwrap();
+    let library = Library::at(root.join("local"), Layout::Windows);
+    let game_data = library.data_dir(identity);
+    fs::create_dir_all(&game_data).unwrap();
+    let system = request.game.system.clone();
+    write_manifest(&game_data, &Game {
+        identity: identity.into(),
+        title: request.game.title.clone(),
+        system,
+        console: "PlayStation 2".into(),
+        content: "Disc.iso".into(),
+        app: export.app_path.to_string_lossy().into_owned(),
+        made_with: "0.5.0".into(),
+        player_files: Vec::new(),
+    }).unwrap();
+
+    // A runtime update must not discover new textures or give the folder a new identity.
+    let textures = data.join("textures/SLUS-25012/replacements");
+    let texture = textures.join(image);
+    let extra = textures.join("aabbccdd-00002222.png");
+    fs::copy(&texture, &extra).unwrap();
+    #[cfg(target_os = "macos")]
+    let accessed = {
+        let times = fs::FileTimes::new().set_accessed(std::time::UNIX_EPOCH);
+        fs::File::open(&texture).unwrap().set_times(times).unwrap();
+        texture.metadata().unwrap().accessed().unwrap()
+    };
+    library.update_engine(identity, &request.runtime_kit).unwrap();
+    #[cfg(target_os = "macos")]
+    assert_eq!(texture.metadata().unwrap().accessed().unwrap(), accessed,
+        "an engine update read a texture from the Data folder");
+    let after = root.join("after");
+    unpack(&export.app_path, &after);
+    let updated = after.join("Resources");
+    assert_eq!(fs::read_to_string(updated.join("Content.index")).unwrap(), index);
+    assert!(!updated.join("content").exists());
+    for name in ["game.json", "launch.plan", "Recipe/recipe.json", "core-options/PCEE2/PCEE2.opt"] {
+        assert_eq!(fs::read(updated.join(name)).unwrap(), fs::read(resources.join(name)).unwrap(), "{name}");
+    }
+    assert!(extra.exists());
+}
