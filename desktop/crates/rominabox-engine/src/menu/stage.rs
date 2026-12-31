@@ -28,6 +28,7 @@ pub struct MenuRequest {
     /// The background picture drawn in the screen's colour.
     pub tint_background: bool,
     pub system: String,
+    pub enhancements: crate::enhancements::Selection,
     pub controls: Controls,
     /// What opens the menu, and confirms and goes back in it, until the
     /// player changes them.
@@ -84,6 +85,7 @@ impl MenuRequest {
             include_achievements: false,
             menu_entries: None,
             shaders: ShaderSelection::default(),
+            enhancements: Default::default(),
             shader_library: PathBuf::new(),
             discs: 1,
             settings: crate::player_settings::Defaults {
@@ -278,7 +280,7 @@ pub fn compose_menu(request: &MenuRequest) -> Result<Composition, String> {
     if let Some(logo) = &request.logo {
         composition.put(LOGO, Content::Copy(logo.clone()));
     }
-    let manifest = Manifest::load(&request.design)?;
+    let mut manifest = Manifest::load(&request.design)?;
     let palette = crate::themes::palette(&request.palette)?;
     let values = tokens::design(&manifest, &palette);
     fonts(&mut composition, &manifest);
@@ -330,6 +332,16 @@ pub fn compose_menu(request: &MenuRequest) -> Result<Composition, String> {
         composition.put(file_name!(Shaders), Content::Text(shaders.config));
     }
     lists.extend(shaders.list);
+    let mut editor_only = false;
+    if settings.video.is_some() {
+        if let Some(player) = crate::enhancements::player::quality_menu(
+            &mut manifest, &request.system, request.target.target(), &request.enhancements,
+        )? {
+            editor_only = player.list.is_none();
+            lists.extend(player.list);
+            composition.put(file_name!(Quality), Content::Text(player.config));
+        }
+    }
     let achievements = crate::achievements::included(request.include_achievements, true);
     if achievements {
         lists.push(crate::achievements::screen(&manifest)?);
@@ -380,6 +392,8 @@ pub fn compose_menu(request: &MenuRequest) -> Result<Composition, String> {
         .replace(scene::BINDS_SLOT, &scene.binds);
     let settings = crate::player_settings::declared(settings);
     let menu = document::apply_options(&manifest, &menu, &staged, &settings)?;
+    let game_settings = if editor_only { manifest.fragment("game-settings.rml")? } else { String::new() };
+    let menu = menu.replace("<!--GAME-SETTINGS-->", &game_settings);
     // The rest of the player's settings are parts of the Options screen that
     // we just built.
     let menu = document::install_settings(
@@ -591,6 +605,34 @@ mod tests {
 
     fn request(name: &str) -> MenuRequest {
         MenuRequest::new(design(name), crate::repo::at("desktop/assets/controllers"))
+    }
+
+    #[test]
+    fn quality_menu_uses_the_exported_core_and_shipped_settings() {
+        use crate::enhancements::Setting;
+        for design in ["native", "disc", "rominabox"] {
+            let mut game = request(design);
+            game.system = "ps2".into();
+            game.target = crate::packaging::ExportTarget::Windows;
+            game.enhancements
+                .choices
+                .insert(Setting::Resolution, "6".into());
+            let menu = compose(game);
+            let config = menu.text("quality.cfg").unwrap();
+            assert!(config.contains("pcsx2_upscale_multiplier"));
+            assert!(menu.text("menu.rml").unwrap().contains("ULTRA"));
+            assert!(menu
+                .text("menu.rml")
+                .unwrap()
+                .contains("VIDEO &amp; QUALITY"));
+            let basic = compose(request(design));
+            assert!(basic
+                .text("quality.cfg")
+                .unwrap()
+                .contains("genesis_plus_gx_region_detect"));
+            assert!(basic.text("menu.rml").unwrap().contains("GAME SETTINGS"));
+            assert!(!basic.text("menu.rml").unwrap().contains("quality-panel"));
+        }
     }
 
     fn entries(ids: &[&str]) -> Option<Vec<String>> {

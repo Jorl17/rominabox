@@ -54,6 +54,9 @@
 #ifndef RIB_GAME_DATA
 #define RIB_GAME_DATA(name, path)
 #endif
+#ifndef RIB_INI_FILE
+#define RIB_INI_FILE(name, path)
+#endif
 #ifndef RIB_GAME_FILE
 #define RIB_GAME_FILE(name, path)
 #endif
@@ -144,6 +147,8 @@ RIB_GAME_FILE(Icon, "game-icon.png")
 /* A backup the player chose to import in the game, which we import before
  * the next launch. */
 RIB_GAME_FILE(PendingImport, "import.zip")
+RIB_INI_FILE(PlayerIni, "config/ROM-in-a-Box/ini.cfg")
+RIB_INI_FILE(CoreIni, "system/pcsx2/inis/PCSX2.ini")
 
 /* The player's saves (cartridge saves and memory cards), states and
  * screenshots. */
@@ -153,10 +158,12 @@ RIB_PLAYER_FOLDER(Screenshots, "screenshots")
 
 /* The core's options, where RetroArch looks for them per game. */
 RIB_SHIPPED_SETTINGS(CoreOptions, "core-options", "config")
+RIB_SHIPPED_SETTINGS(GameCodes, "defaults/codes", "cheats")
 RIB_SHIPPED_SETTINGS(Remaps, "remaps", "remaps")
 RIB_SHIPPED_SETTINGS(Autoconfig, "autoconfig", "autoconfig")
 RIB_SHIPPED_FILES(Firmware, "firmware", "system")
 RIB_SHIPPED_FILES(Pcee2Bios, "firmware/pcsx2/bios", "system/pcsx2/bios")
+RIB_SHIPPED_FILES(Pcee2Patches, "defaults/pcsx2/patches", "system/pcsx2/patches")
 RIB_SHIPPED_FILES(Pcee2GameSettings, "defaults/pcsx2/gamesettings", "system/pcsx2/gamesettings")
 RIB_SHIPPED_FILES(Pcee2Settings, "defaults/pcsx2/inis", "system/pcsx2/inis")
 /* A PlayStation disc's PPF patch: PCSX ReARMed reads it, named after the
@@ -172,6 +179,7 @@ RIB_SHIPPED_FILES(Patches, "patches", ".")
 #undef RIB_USER_FOLDER
 #undef RIB_GAME_DATA
 #undef RIB_GAME_FILE
+#undef RIB_INI_FILE
 #undef RIB_PLAYER_FOLDER
 #undef RIB_SHIPPED_SETTINGS
 #undef RIB_SHIPPED_FILES

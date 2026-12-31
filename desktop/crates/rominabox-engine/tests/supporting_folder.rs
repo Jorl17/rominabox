@@ -3,6 +3,10 @@ mod export_fixture;
 mod support;
 #[path = "support/android_pack.rs"]
 mod android_pack;
+#[path = "support/bc7_pack.rs"]
+mod bc7_pack;
+#[path = "support/native_patches.rs"]
+mod native_patches;
 
 #[cfg(windows)]
 use export_fixture::windows_kit;

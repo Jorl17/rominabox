@@ -396,6 +396,13 @@ fn an_app_is_sealed_as_codesign_seals_it() {
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>CFBundleExecutable</key><string>retroarch</string>\n<key>CFBundleIdentifier</key><string>app.rominabox.test.sealed</string>\n<key>CFBundlePackageType</key><string>APPL</string>\n</dict></plist>\n",
     )
     .unwrap();
+    let helper = contents.join("Helpers/Editor Install.app");
+    fs::create_dir_all(helper.join("Contents/MacOS")).unwrap();
+    let info = fs::read_to_string(contents.join("Info.plist")).unwrap();
+    fs::write(helper.join("Contents/Info.plist"),
+        info.replace("retroarch", "EditorInstall").replace("test.sealed", "test.editor")).unwrap();
+    compile(&helper.join("Contents/MacOS/EditorInstall"), &["arm64", "x86_64"], &[], PROGRAM);
+    tool("/usr/bin/codesign", &["--force", "--sign", "-"], &helper);
     let executable = contents.join("MacOS/retroarch");
     compile(&executable, &["arm64", "x86_64"], &[], PROGRAM);
     let library = contents.join("MacOS/librominabox-launch.dylib");

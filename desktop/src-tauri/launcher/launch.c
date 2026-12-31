@@ -847,6 +847,8 @@ void rominabox_prepare_launch(const LaunchPlaces *places, Launch *launch) {
         }
     }
 
+    if (rominabox_apply_player_ini(data_dir))
+        die_errno(data_dir);
     load_base(&lines, &line_count, &line_capacity, config_text, data_dir, resources);
     join_path(assets, sizeof assets, resources, app_MenuAssets);
     join_path(controls_defaults, sizeof controls_defaults, assets, menu_ControlsDefaults);

@@ -463,6 +463,7 @@ static HRESULT do_ask(PadRelay *relay, const rib_pad_relay_ask *ask, DWORD *slot
         return DI_OK;
     case RIB_PAD_RELAY_EXPORT_DATA:
     case RIB_PAD_RELAY_CHOOSE_IMPORT:
+    case RIB_PAD_RELAY_EDIT_SETTINGS:
     case RIB_PAD_RELAY_CONFIRM_IMPORT:
         /* The game's data, which answer_ask handles before this. */
         break;
@@ -477,7 +478,7 @@ static void answer_ask(PadRelay *relay) {
     HRESULT answered;
     memcpy(&ask, &relay->view->ask, sizeof ask);
     if (ask.what == RIB_PAD_RELAY_EXPORT_DATA || ask.what == RIB_PAD_RELAY_CHOOSE_IMPORT
-        || ask.what == RIB_PAD_RELAY_CONFIRM_IMPORT) {
+        || ask.what == RIB_PAD_RELAY_EDIT_SETTINGS || ask.what == RIB_PAD_RELAY_CONFIRM_IMPORT) {
         game_data_request(ask.what, relay->data_dir, relay->window, (HWND)(uintptr_t)ask.window,
                           &relay->view->data);
         relay->view->ask.answer = DI_OK;

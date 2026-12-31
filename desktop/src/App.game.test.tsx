@@ -40,7 +40,7 @@ describe("App workflow", () => {
     ).not.toBeNull();
     expect(container.textContent).toContain("Finding your game");
     const progress = container.querySelector('nav[aria-label="Progress"]')!;
-    expect(progressButton("Menu", progress).disabled).toBe(true);
+    expect(progressButton("Menu and options", progress).disabled).toBe(true);
 
     await act(async () => {
       finish({
@@ -61,7 +61,7 @@ describe("App workflow", () => {
       "step",
     );
     expect(progressButton("Details", progress).disabled).toBe(true);
-    expect(progressButton("Menu", progress).disabled).toBe(true);
+    expect(progressButton("Menu and options", progress).disabled).toBe(true);
     expect(progressButton("Export", progress).disabled).toBe(true);
 
     const bytes = new Uint8Array(512);
@@ -93,7 +93,7 @@ describe("App workflow", () => {
     expect(
       progressButton("Details", progress).getAttribute("aria-current"),
     ).toBe("step");
-    expect(progressButton("Menu", progress).disabled).toBe(false);
+    expect(progressButton("Menu and options", progress).disabled).toBe(false);
     expect(progressButton("Export", progress).disabled).toBe(false);
 
     const name = container.querySelector(
@@ -101,8 +101,10 @@ describe("App workflow", () => {
     ) as HTMLInputElement;
     act(() => enterText(name, "My Test Quest"));
     act(() => click(progressButton("Game", progress)));
-    act(() => click(progressButton("Menu", progress)));
-    expect(container.querySelector("h1")?.textContent).toBe("Choose a menu");
+    act(() => click(progressButton("Menu and options", progress)));
+    expect(container.querySelector("h1")?.textContent).toBe(
+      "Choose a menu and options",
+    );
     act(() => click(progressButton("Details", progress)));
     expect(
       (

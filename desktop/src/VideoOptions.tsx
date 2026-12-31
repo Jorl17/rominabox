@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
 import settingsInc from "../../vendor/retroarch/menu/drivers/rmlui/settings.inc?raw";
 import type { Draft } from "./App";
 import { Checkbox } from "./Help";
@@ -32,21 +32,20 @@ function nearest(values: readonly number[], value: number): number {
   );
 }
 
-/** VIDEO in the game's Options, with the tick for it, the light and the
- * contrast of the picture at the start of the game, and, inside it, the
- * shaders the player can choose there (`children`). */
 export function VideoOptions({
   draft,
   update,
-  children,
 }: {
   draft: Draft;
   update: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
-  children: ReactNode;
 }) {
   const on = draft.showMenu && draft.video;
   return (
-    <div className="video-options">
+    <details className="advanced video-options">
+      <summary>
+        <ChevronRight size={16} />
+        Additional options <small>Brightness and contrast</small>
+      </summary>
       <Checkbox
         label="Video options"
         checked={on}
@@ -77,9 +76,8 @@ export function VideoOptions({
               </label>
             );
           })}
-          {children}
         </div>
       )}
-    </div>
+    </details>
   );
 }

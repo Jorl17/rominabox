@@ -28,17 +28,16 @@ export function AddGameFiles(
     try {
       const picked = await bridge.pickGameFiles();
       if (!picked.length) return;
-      const { added, texturePack, firmware } = await bridge.splitDrop([
-        props.entry,
-        ...picked,
-      ]);
+      const drop = await bridge.splitDrop([props.entry, ...picked]);
+      const { added, firmware } = drop;
       if (added.length)
         await choose(props, {
           ...props.files,
           added: [...props.files.added, ...added],
         });
       if (firmware.length) props.addBios(firmware);
-      if (texturePack) await props.options.add(texturePack);
+      if (bridge.extras(drop).length)
+        await props.options.add(bridge.extras(drop));
     } catch (error) {
       props.onError(error);
     }

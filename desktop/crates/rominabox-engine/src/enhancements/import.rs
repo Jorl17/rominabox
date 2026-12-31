@@ -1,6 +1,6 @@
 //! Import only settings we can reproduce with the selected core. Never copy
 //! a source file, its paths or unrecognised values into a project.
-use super::{for_game, Binding, Control, Profile, Selection, Setting};
+use super::{for_game, Binding, Control, Group, Profile, Selection, Setting};
 use crate::packaging::ExportTarget;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,6 +59,7 @@ pub struct Preview {
 
 #[derive(Debug, Serialize)]
 pub struct Change {
+    pub group: Group,
     pub key: String,
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -94,6 +95,7 @@ struct Value {
 }
 
 struct Rule<'a> {
+    group: Group,
     key: &'static str,
     label: &'static str,
     binding: Binding,
@@ -105,6 +107,7 @@ impl<'a> Rule<'a> {
     fn control(control: &'a Control, key: &'static str, format: Format) -> Self {
         Self {
             key,
+            group: control.group,
             label: control.label,
             binding: control.binding,
             format,
@@ -128,11 +131,7 @@ impl<'a> Rule<'a> {
                 same(id.to_owned())
             }
             Boolean | Switch => {
-                let on = match raw.to_ascii_lowercase().as_str() {
-                    "true" | "1" | "on" | "yes" => true,
-                    "false" | "0" | "off" | "no" => false,
-                    _ => return None,
-                };
+                let on = boolean(raw)?;
                 if matches!(self.format, Boolean) {
                     same(on.to_string())
                 } else {
@@ -176,6 +175,7 @@ impl<'a> Rule<'a> {
 
     fn change(&self, selection: &Selection, value: Value) -> Change {
         let mut change = Change {
+            group: self.group,
             key: self.key.into(),
             label: self.label.into(),
             patch: None,
@@ -261,6 +261,14 @@ pub(super) fn resolve(
         .collect())
 }
 
+fn boolean(raw: &str) -> Option<bool> {
+    match raw.to_ascii_lowercase().as_str() {
+        "true" | "1" | "on" | "yes" => Some(true),
+        "false" | "0" | "off" | "no" => Some(false),
+        _ => None,
+    }
+}
+
 struct Entry<'a> {
     section: &'a str,
     name: &'a str,
@@ -331,7 +339,7 @@ pub fn preview(
     selection: &Selection,
     layers: &[&str],
 ) -> Result<Preview, String> {
-    preview_for_game(console, target, selection, layers, None)
+    preview_for_game(console, target, selection, layers, None, None)
 }
 
 fn preview_for_game(
@@ -340,14 +348,16 @@ fn preview_for_game(
     selection: &Selection,
     layers: &[&str],
     rom: Option<&std::path::Path>,
+    scope: Option<Group>,
 ) -> Result<Preview, String> {
-    let profile = for_game(console, target.target())?;
-    let patches = std::cell::LazyCell::new(|| {
-        profile
-            .patch_source
-            .zip(rom)
-            .and_then(|(source, rom)| source.choices(rom))
-    });
+    let mut profile = for_game(console, target.target())?;
+    let patches = profile
+        .patch_source
+        .zip(rom)
+        .and_then(|(source, rom)| source.choices(rom));
+    if let Some(p) = &patches {
+        p.set_defaults(&mut profile);
+    }
     let adapter = profile
         .settings_import
         .ok_or("Settings import isn't available for this game.")?;
@@ -372,7 +382,13 @@ fn preview_for_game(
             };
             if adapter == Adapter::Pcsx2 && entry.section.eq_ignore_ascii_case("Patches") {
                 if let Some((key, value)) = patches::setting(&entry, &rules, &patches) {
-                    imported.values.insert(key, value);
+                    let group = rules
+                        .iter()
+                        .find(|r| r.key == key)
+                        .map_or(Group::Compatibility, |r| r.group);
+                    if scope.is_none_or(|s| s == group) {
+                        imported.values.insert(key, value);
+                    }
                 } else {
                     skipped.insert(Skipped {
                         key: "Game patches",
@@ -386,6 +402,9 @@ fn preview_for_game(
                 skipped.insert(Skipped { key: "Other settings", reason: "Only supported game settings can be imported. Personal and computer settings stay here." });
                 continue;
             };
+            if scope.is_some_and(|s| s != rule.group) {
+                continue;
+            }
             if let Some(value) = rule.parse(entry.value) {
                 imported.values.insert(rule.key.to_owned(), value.stored);
             } else {
@@ -403,6 +422,7 @@ fn preview_for_game(
     for item in imported.patches()? {
         applied.push(item.change(selection));
     }
+    applied.retain(|c| scope.is_none_or(|s| s == c.group));
     Ok(Preview {
         imported,
         applied,

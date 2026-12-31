@@ -50,6 +50,7 @@ pub(super) fn profile(target: Target) -> Profile {
         Target::MacosX86_64 => return Profile::default(),
     };
     let mut p = Profile {
+        live_quality: true,
         textures: Some(TextureAdapter::Pcee2),
         patch_source: Some(PatchSource::Pcsx2),
         settings_import: Some(import::Adapter::Pcsx2),
@@ -64,6 +65,7 @@ pub(super) fn profile(target: Target) -> Profile {
         ..Default::default()
     };
     p.detail("pcsx2_upscale_multiplier", &FACTORS[..6]);
+    p.scales(FACTORS);
     p.control(Renderer, Picture, "Rendering",
         "Automatic uses the graphics processor. Software can fix drawing problems, but needs the original resolution and no HD textures.",
         Binding::Renderer("pcsx2_renderer", renderer), "auto", &[("auto","Automatic"),("software","Software")]);

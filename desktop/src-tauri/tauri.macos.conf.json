@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "fileAssociations": [
+      {
+        "ext": ["ribsettings"],
+        "name": "ROM-in-a-Box game settings request",
+        "role": "Editor"
+      }
+    ]
+  }
+}

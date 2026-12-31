@@ -268,6 +268,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "bcdec_rs"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d521509f38a9ab0fce76656a0416161ee5d42c1eab6672b958391e2ac7a0e31"
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2501,6 +2507,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "lzma-rust2"
+version = "0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20067898f0c218545f6e00c366a15d9e266ef4214de13dd68923f4d57a62ce9f"
+
+[[package]]
 name = "markup5ever"
 version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3233,6 +3245,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "439ee305def115ba05938db6eb1644ff94165c5ab5e9420d1c1bcedbba909391"
 
 [[package]]
+name = "ppmd-rust"
+version = "1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4edb17caef3dff99bf51ec861740f49c9f101414b977badc7799eaa8e3f5784c"
+
+[[package]]
 name = "precomputed-hash"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3505,11 +3523,12 @@ dependencies = [
 
 [[package]]
 name = "rominabox-desktop"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.22.1",
  "image",
  "minisign",
+ "objc2-app-kit",
  "rominabox-engine",
  "serde",
  "serde_json",
@@ -3522,10 +3541,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "rominabox-editor-install"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "cc",
+ "minisign",
+ "minisign-verify",
+ "semver",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "rominabox-engine"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "astc2dds",
+ "bcdec_rs",
  "cc",
  "chd",
  "crc32fast",
@@ -3536,6 +3569,7 @@ dependencies = [
  "gilrs",
  "icns",
  "image",
+ "intel_tex_2",
  "libc",
  "md-5",
  "memmap2",
@@ -3544,10 +3578,12 @@ dependencies = [
  "ruzstd",
  "serde",
  "serde_json",
+ "sevenz-rust2",
  "sha1",
  "sha2 0.10.9",
  "tar",
  "tauri-winres",
+ "tempfile",
  "ureq",
  "windows-sys 0.59.0",
  "zip",
@@ -4000,6 +4036,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "170fb83ab34de17dc69aa7c67482b22218ddb85da56546f9bd6b929e32a05930"
 dependencies = [
  "stable_deref_trait",
+]
+
+[[package]]
+name = "sevenz-rust2"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "efc3f083f72b3e6eb599b32659a3fad0297d5b0eb36ba219c56c7143c3fc768d"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "js-sys",
+ "lzma-rust2",
+ "ppmd-rust",
+ "wasm-bindgen",
 ]
 
 [[package]]

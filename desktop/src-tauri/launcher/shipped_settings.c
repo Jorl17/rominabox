@@ -1,6 +1,7 @@
 #include "shipped_settings.h"
 
 #include "portable_fs.h"
+#include "../../../vendor/retroarch/rominabox_launch.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -452,4 +453,128 @@ int rominabox_apply_shipped_settings(
         return -1;
     roots.unshipped_only = 1;
     return apply_tree(applied, &roots);
+}
+
+void quality_finished(const char *data) {
+    char marker[OPTIONS_PATH_CAP];
+    if (!fs_join(marker, sizeof marker, data, RIB_STARTUP_MARKER))
+        fs_remove(marker);
+}
+
+/* Only the immutable recipe names the library and the affected keys. The
+ * marker records their values, so another launch or edit invalidates it. */
+static int startup_quality(const char *resources, const char *data, int (*ask)(void)) {
+    char path[OPTIONS_PATH_CAP], marker[OPTIONS_PATH_CAP], relative[OPTIONS_PATH_CAP];
+    OptionFile recipe = {0}, current = {0}, snapshot = {0};
+    const char *lib;
+    size_t i;
+    int length, changed = 0, retry = 0;
+    if (fs_join(marker, sizeof marker, data, RIB_STARTUP_MARKER))
+        return 0;
+    if (ask && (!fs_is_file(marker) || options_read(marker, &snapshot)))
+        return 0;
+    if (fs_remove(marker) || fs_join(path, sizeof path, resources, "startup-quality.cfg")
+        || !fs_is_file(path) || options_read(path, &recipe))
+        goto done;
+    lib = options_get(&recipe, "library");
+    if (!lib || !*lib || strpbrk(lib, "/\\:") || !strcmp(lib, ".") || !strcmp(lib, ".."))
+        goto done;
+    length = snprintf(relative, sizeof relative, "config/%s/%s.opt", lib, lib);
+    if (length < 0 || (size_t)length >= sizeof relative ||
+        fs_join(path, sizeof path, data, relative) || !fs_is_file(path) || options_read(path, &current))
+        goto done;
+    for (i = 0; i < recipe.count; ++i) {
+        const OptionLine *entry = recipe.lines + i;
+        const char *value, *previous;
+        if (!entry->key)
+            continue;
+        value = !strcmp(entry->key, "library") ? lib : options_get(&current, entry->key);
+        if (!value)
+            value = "";
+        if (ask) {
+            previous = options_get(&snapshot, entry->key);
+            if (!previous || strcmp(value, previous))
+                goto done;
+        } else if (options_set(&snapshot, entry->key, value))
+            goto done;
+        if (strcmp(value, entry->value)) {
+            if (ask && options_set(&current, entry->key, entry->value))
+                goto done;
+            changed = 1;
+        }
+    }
+    if (changed && !ask)
+        options_write(&snapshot, marker);
+    else if (changed && ask && ask())
+        retry = !options_write(&current, path);
+done:
+    options_free(&recipe);
+    options_free(&current);
+    options_free(&snapshot);
+    return retry;
+}
+
+void quality_starting(const char *resources, const char *data) {
+    startup_quality(resources, data, NULL);
+}
+
+int quality_retry(const char *resources, const char *data, int (*ask)(void)) {
+    return ask && startup_quality(resources, data, ask);
+}
+
+/* Only change keys already in the freshly shipped INI. A backup may contain
+ * extra keys, invalid values or entries from another version of the core. */
+int rominabox_apply_player_ini(const char *data) {
+#define RIB_INI_FILE(name, path) static const char name[] = path;
+#include "launch_contract.inc"
+    OptionFile values = {0}, ini = {0};
+    char path[OPTIONS_PATH_CAP], section[256] = "", key[512];
+    int changed = 0, result = -1;
+    size_t i;
+    if (fs_join(path, sizeof path, data, PlayerIni))
+        return -1;
+    if (!fs_is_file(path))
+        return 0;
+    if (options_read(path, &values) || fs_join(path, sizeof path, data, CoreIni))
+        goto done;
+    if (!fs_is_file(path)) {
+        result = 0;
+        goto done;
+    }
+    if (options_read(path, &ini))
+        goto done;
+    for (i = 0; i < ini.count; ++i) {
+        OptionLine *line = ini.lines + i;
+        const char *value;
+        int n;
+        char *replacement;
+        if (line->text[0] == '[') {
+            section[0] = '\0';
+            sscanf(line->text, "[%255[^]]", section);
+            continue;
+        }
+        if (!line->key || !section[0])
+            continue;
+        n = snprintf(key, sizeof key, "%s/%s", section, line->key);
+        if (n < 0 || (size_t)n >= sizeof key)
+            continue;
+        value = options_get(&values, key);
+        if (!value || !strcmp(value, line->value) ||
+            (strcmp(value, "true") && strcmp(value, "false")) ||
+            (strcmp(line->value, "true") && strcmp(line->value, "false")))
+            continue;
+        n = (int)strlen(line->key) + 10;
+        replacement = malloc(n);
+        if (!replacement)
+            goto done;
+        snprintf(replacement, n, "%s = %s", line->key, value);
+        free(line->text);
+        line->text = replacement;
+        changed = 1;
+    }
+    result = changed ? options_write(&ini, path) : 0;
+done:
+    options_free(&values);
+    options_free(&ini);
+    return result;
 }

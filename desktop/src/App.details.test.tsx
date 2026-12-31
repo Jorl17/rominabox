@@ -52,7 +52,7 @@ describe("App workflow", () => {
     expect(button("Next").disabled).toBe(true);
     expect(container.querySelector(".firmware-required")).not.toBeNull();
     const progress = container.querySelector('nav[aria-label="Progress"]')!;
-    expect(progressButton("Menu", progress).disabled).toBe(true);
+    expect(progressButton("Menu and options", progress).disabled).toBe(true);
     expect(progressButton("Export", progress).disabled).toBe(true);
   });
 
@@ -101,7 +101,7 @@ describe("App workflow", () => {
     expect(button("Next").disabled).toBe(false);
     expect(container.querySelector(".firmware-required")).toBeNull();
     const progress = container.querySelector('nav[aria-label="Progress"]')!;
-    expect(progressButton("Menu", progress).disabled).toBe(false);
+    expect(progressButton("Menu and options", progress).disabled).toBe(false);
     expect(progressButton("Export", progress).disabled).toBe(false);
   });
 

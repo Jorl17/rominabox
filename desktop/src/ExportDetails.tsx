@@ -84,11 +84,14 @@ export function ExportDetails({
           {showInstallation && (
             <div className="labeled-choice">
               <div>
-                <label htmlFor="folder-install">On first launch</label>{" "}
+                <label htmlFor="folder-install">
+                  Install data files on first launch
+                </label>{" "}
                 <Help label="About installing game files">
-                  Installing moves the game files to a fixed place on this PC so
-                  the player can move the app on its own. If the files stay
-                  beside the app, move them together.
+                  Installing moves the Data folder to a fixed location on the
+                  player’s PC so they can move the app on its own. Choose No to
+                  keep the folder beside the app, or Ask once to let the player
+                  decide.
                 </Help>
               </div>
               <select
@@ -103,8 +106,8 @@ export function ExportDetails({
                 }
               >
                 <option value="prompt">Ask once</option>
-                <option value="automatic">Install automatically</option>
-                <option value="off">Keep beside the app</option>
+                <option value="automatic">Yes</option>
+                <option value="off">No</option>
               </select>
             </div>
           )}

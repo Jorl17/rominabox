@@ -1,7 +1,8 @@
+import { EditionPatches } from "./EditionPatches";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import * as bridge from "./bridge";
-import { Checkbox, Help } from "./Help";
+import { Help } from "./Help";
 import "./GameOptions.css";
 
 export const gameDefaults = {
@@ -22,6 +23,7 @@ export function projectOptions<T extends typeof gameDefaults>({
     ...other,
     ...(enhancements.imported ||
     enhancements.gamePatches ||
+    enhancements.patchFiles?.length ||
     enhancements.texturePack ||
     Object.keys(enhancements.choices).length
       ? { enhancements }
@@ -35,6 +37,23 @@ export function projectOptions<T extends typeof gameDefaults>({
 
 /** The author can switch platforms on the last page or reopen a project.
  * Discard stale replies, but never silently remove choices on a platform change. */
+export function packChoices(value: bridge.Enhancements): bridge.PackChoice[] {
+  return value.texturePack
+    ? [
+        { path: value.texturePack, convertBc7: value.convertBc7 },
+        ...(value.additionalTexturePacks ?? []),
+      ]
+    : [];
+}
+function withPacks(value: bridge.Enhancements, packs: bridge.PackChoice[]) {
+  const [first, ...rest] = packs;
+  return {
+    ...value,
+    texturePack: first?.path,
+    convertBc7: first?.convertBc7,
+    additionalTexturePacks: rest.length ? rest : undefined,
+  };
+}
 export function useGameOptions(
   consoleId: string,
   target: bridge.ExportTarget | null,
@@ -44,6 +63,7 @@ export function useGameOptions(
   value: bridge.Enhancements,
   change: (next: bridge.Enhancements) => void,
   fail: (reason: unknown) => void,
+  installed?: bridge.Available,
 ) {
   const system = consoleId;
   const request = useMemo(
@@ -87,7 +107,7 @@ export function useGameOptions(
   useEffect(() => {
     let current = true;
     setChecking(false);
-    if (request)
+    if (request && !installed)
       bridge
         .enhancements(request)
         .then((options) => {
@@ -100,8 +120,56 @@ export function useGameOptions(
       current = false;
       serial.current++;
     };
-  }, [request, rom]);
-  const available = reply?.query === request ? reply.options : null;
+  }, [request, rom, installed]);
+  const available =
+    installed ?? (reply?.query === request ? reply.options : null);
+  const [checked, setChecked] = useState<Map<string, boolean>>(new Map());
+  const [inspectingPacks, setInspectingPacks] = useState(false);
+  const packs = packChoices(value);
+  const inspection = useRef(new Map<string, boolean>());
+  useEffect(() => {
+    inspection.current.clear();
+    setChecked(new Map());
+  }, [request]);
+  const paths = JSON.stringify(packs.map((p) => p.path));
+  useEffect(() => {
+    if (
+      !request ||
+      !available?.textures ||
+      packs.every((p) => inspection.current.has(p.path))
+    ) {
+      setInspectingPacks(false);
+      return;
+    }
+    let active = true;
+    async function inspect() {
+      for (const { path } of packs) {
+        if (!request || !active || inspection.current.has(path)) continue;
+        try {
+          const { textures } = await bridge.enhancements({
+            ...request,
+            pack: { rom, path },
+          });
+          if (active) {
+            inspection.current.set(path, !!textures?.hasBc7);
+            setChecked(new Map(inspection.current));
+          }
+        } catch (e) {
+          if (active) fail(e);
+        }
+      }
+    }
+    setInspectingPacks(true);
+    void inspect().finally(() => {
+      if (active) setInspectingPacks(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [request, available, paths]);
+  const fileConflict = value.patchFiles?.some(
+    (f) => f.edition !== available?.gamePatches?.edition,
+  );
   const selected = value.gamePatches;
   const patchesMatch =
     !selected ||
@@ -114,26 +182,61 @@ export function useGameOptions(
     (Object.keys(value.choices).some(
       (key) => !available.controls.some((c) => c.key === key),
     ) ||
+      fileConflict ||
       !patchesMatch ||
       Boolean(value.texturePack && !available.textures));
-  async function add(path: string) {
+  async function add(input: string | string[]) {
     if (!request) return;
     const token = ++serial.current;
     setChecking(true);
-    try {
-      await bridge.enhancements({ ...request, pack: { rom, path } });
-      if (token === serial.current) change({ ...value, texturePack: path });
-    } catch (error) {
-      if (token === serial.current) fail(error);
-    } finally {
-      if (token === serial.current) setChecking(false);
+    const files = [...(value.patchFiles ?? [])];
+    const next = [...packs];
+    const errors: string[] = [];
+    for (const path of new Set(typeof input === "string" ? [input] : input)) {
+      try {
+        if (bridge.isPatchFile(path)) {
+          const response = await bridge.enhancements({
+            ...request,
+            patchFiles: [path],
+          });
+          const file = response.patchFiles?.[0];
+          if (!file) throw Error("Choose a supported game for this patch.");
+          const i = files.findIndex((f) => f.name === file.name);
+          if (i < 0) files.push(file);
+          else if (files[i].text !== file.text)
+            throw Error("A different patch file already has this name.");
+        } else {
+          const { textures } = await bridge.enhancements({
+            ...request,
+            pack: { rom, path },
+          });
+          if (token !== serial.current) return;
+          inspection.current.set(path, !!textures?.hasBc7);
+          if (!next.some((p) => p.path === path)) next.push({ path });
+        }
+      } catch (e) {
+        errors.push(
+          path.split(/[\\/]/).pop() +
+            " — " +
+            (e instanceof Error ? e.message : String(e)),
+        );
+      }
+      if (token !== serial.current) return;
     }
+    setChecked(new Map(inspection.current));
+    setChecking(false);
+    change({
+      ...withPacks(value, next),
+      patchFiles: files.length ? files : undefined,
+    });
+    if (errors.length) fail(errors.join("\n"));
   }
-  function remove() {
+  function updatePacks(next: bridge.PackChoice[]) {
     const choices = { ...value.choices };
-    for (const option of available?.controls ?? [])
-      if (option.group === "textures") delete choices[option.key];
-    change({ ...value, choices, texturePack: undefined });
+    if (!next.length)
+      for (const option of available?.controls ?? [])
+        if (option.group === "textures") delete choices[option.key];
+    change({ ...withPacks(value, next), choices });
   }
   function clearUnsupported() {
     if (!available) return;
@@ -146,19 +249,29 @@ export function useGameOptions(
       ...value,
       choices,
       texturePack: available.textures ? value.texturePack : undefined,
+      convertBc7: available.textures ? value.convertBc7 : undefined,
+      additionalTexturePacks: available.textures
+        ? value.additionalTexturePacks
+        : undefined,
+      patchFiles: fileConflict ? undefined : value.patchFiles,
+      onlyPatchFiles: fileConflict ? undefined : value.onlyPatchFiles,
       gamePatches: patchesMatch ? selected : undefined,
     });
   }
   return {
     request,
+    installed: !!installed,
     rom,
     review,
     available,
     conflict,
     clearUnsupported,
     checking,
+    inspectingPacks,
+    checked,
+    packs,
+    updatePacks,
     add,
-    remove,
     change,
     value,
     fail,
@@ -220,68 +333,21 @@ export function GameChoice({
   );
 }
 
-function EditionPatches({ options }: { options: Options }) {
-  const { available, change, value } = options;
-  const choices = available?.gamePatches;
-  if (!choices?.groups.length) return null;
-  const selected = value.gamePatches?.groups ?? [];
-  return (
-    <details className="advanced game-options">
-      <summary>
-        <ChevronRight size={16} />
-        Patches for this edition
-      </summary>
-      <p className="note">
-        Choose one setting for each effect, such as screen size or frame rate.
-      </p>
-      {choices.groups.map((name) => {
-        const imported = options.review?.applied.find(
-          (item) => item.patch === name,
-        );
-        return (
-          <Checkbox
-            key={name}
-            label={name}
-            checked={
-              imported ? imported.choice === "true" : selected.includes(name)
-            }
-            disabled={options.checking || !!options.conflict || !!imported}
-            onChange={(on) => {
-              const groups = on
-                ? [...selected, name]
-                : selected.filter((item) => item !== name);
-              change({
-                ...value,
-                gamePatches: groups.length
-                  ? { edition: choices.edition, groups }
-                  : undefined,
-              });
-            }}
-          />
-        );
-      })}
-    </details>
-  );
-}
-
 export function GameOptions({ options }: { options: Options }) {
   const { available } = options;
   if (!available) return null;
-  const groups = [
-    ["picture", "Game graphics"],
-    ["compatibility", "Game compatibility"],
-  ] as const;
+  const controls = available.controls.filter(
+    (c) => c.group === "compatibility",
+  );
   return (
     <>
-      {groups.map(([group, title]) => {
-        const controls = available.controls.filter((c) => c.group === group);
-        if (!controls.length) return null;
-        return (
-          <details key={group} className="advanced game-options">
-            <summary>
-              <ChevronRight size={16} />
-              {title}
-            </summary>
+      {controls.length > 0 && (
+        <details className="advanced game-options">
+          <summary>
+            <ChevronRight size={16} />
+            Compatibility <small>Settings for this game</small>
+          </summary>
+          <div className="game-fields">
             {controls.map((control) => (
               <GameChoice
                 key={control.key}
@@ -289,9 +355,9 @@ export function GameOptions({ options }: { options: Options }) {
                 options={options}
               />
             ))}
-          </details>
-        );
-      })}
+          </div>
+        </details>
+      )}
       <EditionPatches options={options} />
     </>
   );

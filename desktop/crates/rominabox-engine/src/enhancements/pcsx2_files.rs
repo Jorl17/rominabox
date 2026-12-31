@@ -20,6 +20,7 @@ pub(crate) enum GameOrigin {
 }
 
 pub(crate) struct Files {
+    pub(crate) root: Option<PathBuf>,
     pub(crate) global: Option<String>,
     pub(crate) game: Option<String>,
     pub(crate) origin: GameOrigin,
@@ -39,7 +40,7 @@ fn default_root() -> Option<PathBuf> {
 
 use super::import::{read, INI_LIMIT, UNREADABLE};
 
-fn configured_folder(root: &Path, value: &str) -> Result<PathBuf, String> {
+pub(super) fn configured_folder(root: &Path, value: &str) -> Result<PathBuf, String> {
     let path = value
         .trim_start_matches('\u{feff}')
         .trim()
@@ -60,6 +61,18 @@ pub(crate) fn discover(
     game_ini: Option<&Path>,
     game_settings_path: fn(&str) -> Option<String>,
 ) -> Result<Files, String> {
+    discover_edition(disc, folder, game_ini, game_settings_path, None)
+}
+
+/// Installed games carry an edition identifier so the original disc need
+/// not still be on the computer that opens the editor.
+pub(super) fn discover_edition(
+    disc: &Path,
+    folder: Option<&Path>,
+    game_ini: Option<&Path>,
+    game_settings_path: fn(&str) -> Option<String>,
+    edition: Option<&str>,
+) -> Result<Files, String> {
     if let Some(selected) = game_ini {
         if !selected
             .extension()
@@ -77,6 +90,7 @@ pub(crate) fn discover(
             (None, Some(text))
         };
         return Ok(Files {
+            root: None,
             global,
             game,
             origin: GameOrigin::Selected,
@@ -91,11 +105,21 @@ pub(crate) fn discover(
     };
     let global = read(&root.join("inis/PCSX2.ini"), INI_LIMIT)?;
     let mut files = Files {
+        root: Some(root.clone()),
         global,
         game: None,
         origin: GameOrigin::NotFound,
     };
-    let Some((serial, crc)) = disc::identify(disc) else {
+    let saved = edition.and_then(|id| {
+        let (serial, crc) = id.split_once('_')?;
+        if serial.is_empty() || serial.len() > 64 || crc.len() != 8
+            || !serial.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || !crc.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        Some((serial.to_owned(), u32::from_str_radix(crc, 16).ok()?))
+    });
+    let Some((serial, crc)) = saved.or_else(|| disc::identify(disc)) else {
         files.origin = GameOrigin::UnknownDisc;
         return Ok(files);
     };

@@ -1135,6 +1135,13 @@
         }
       }
     },
+    "editing-settings": {
+      "describes": "the game waits for the settings editor to close",
+      "screen": "video",
+      "set": {
+        "body": { "class": "editing-settings" }
+      }
+    },
     "paused-in-background": {
       "describes": "the game paused with its window in the background, the menu closed: the game dimmed and a card with our logo saying so",
       "screen": "pause",

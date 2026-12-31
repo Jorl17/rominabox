@@ -1,0 +1,18 @@
+[package]
+name = "rominabox-editor-install"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+minisign-verify = "0.2"
+semver = "1"
+serde_json.workspace = true
+tempfile = "3"
+
+[build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+minisign = "0.7"

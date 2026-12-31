@@ -59,6 +59,57 @@ fn install(library: &Library, app: &Path, identity: &str, save: &str) {
     fs::write(data.join("saves/sonic.srm"), save).unwrap();
 }
 
+#[test]
+fn game_codes_follow_the_cartridge_through_an_engine_update() {
+    use rominabox_engine::{content::split_drop, enhancements::Query};
+    use serde_json::{from_value, json, to_value};
+    let root = workspace();
+    let mut request = export_request_from(&root, windows_kit(&root));
+    request.game.target = ExportTarget::Windows;
+    let rom = root.join("Game.v1.md");
+    fs::rename(&request.game.rom, &rom).unwrap();
+    request.game.rom = rom.clone();
+    let first = root.join("First.CHT");
+    let second = root.join("Second.cht");
+    fs::write(&first, "cheats = 2\ncheat0_desc = \"Skip\"\ncheat0_code = \"AAAA-BBBB\"\ncheat1_desc = \"Jump\"\ncheat1_code = \"CCCC-DDDD\"\ncheat1_enable = true\n").unwrap();
+    fs::write(&second, "cheats = 1\ncheat0_code = \"EEEE-FFFF\"\ncheat0_handler = 0\n").unwrap();
+    let drop = split_drop(&[first.clone(), rom.clone(), second.clone()]).unwrap();
+    assert_eq!(drop.rom.as_ref(), Some(&rom));
+    assert_eq!(drop.patch_files, [first.clone(), second.clone()]);
+    let query = |system: &str| from_value::<Query>(json!({
+        "system":system, "target":"windows", "bothPlatforms":true,
+        "rom":rom, "patchFiles":drop.patch_files
+    })).unwrap().check();
+    assert!(query("dreamcast").is_err());
+    let mut options = to_value(query("megadrive").unwrap()).unwrap();
+    assert_eq!(options["patchFormat"], "cht");
+    assert_eq!(options["patchFiles"][0]["enabled"], json!(["Jump"]));
+    assert!(options.get("matchedPatches").is_none());
+    options["patchFiles"][1]["enabled"] = json!(["EEEE-FFFF"]);
+    request.game.enhancements = from_value(json!({"patchFiles": options["patchFiles"]})).unwrap();
+    fs::write(&first, "cheats=1\ncheat0_handler=1\ncheat0_code=A\n").unwrap();
+    assert!(query("megadrive").is_err());
+    fs::remove_file(first).unwrap();
+    fs::remove_file(second).unwrap();
+    let made = rominabox_engine::packaging::export_game(&request, &AtomicBool::new(false), |_| {}).unwrap();
+    let inspect = |folder: &str| {
+        let path = root.join(folder);
+        unpack(&made.app_path, &path);
+        let resources = path.join("Resources");
+        let text = fs::read_to_string(resources.join("defaults/codes/Genesis Plus GX/Game.cht")).unwrap();
+        assert_eq!(text, "cheats = \"2\"\ncheat0_code = \"CCCC-DDDD\"\ncheat0_enable = \"true\"\ncheat1_code = \"EEEE-FFFF\"\ncheat1_enable = \"true\"\n");
+        assert!(fs::read_to_string(resources.join("launch.plan")).unwrap().contains("apply_cheats_after_load = \"true\""));
+        let recipe = fs::read_to_string(resources.join("Recipe/recipe.json")).unwrap();
+        assert!(!recipe.contains("AAAA-BBBB"));
+        from_value::<String>(serde_json::from_str::<serde_json::Value>(&recipe).unwrap()["identity"].clone()).unwrap()
+    };
+    let id = inspect("before");
+    let library = Library::at(root.join("data"), Layout::Windows);
+    install(&library, &made.app_path, &id, "rings");
+    library.update_engine(&id, &request.runtime_kit).unwrap();
+    assert_eq!(inspect("after"), id);
+}
+
 /// A Windows game contains its recipe. When we build it again from that
 /// recipe with the same kit, we make the same game, file for file, with the
 /// same identity, and its saves stay.

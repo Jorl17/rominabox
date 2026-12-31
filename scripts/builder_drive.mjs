@@ -13,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { python } from "./python.mjs";
 import { chromeLaunch } from "./chrome.mjs";
+import { checkUpdateProgress } from "./builder_update_progress.mjs";
 import { checkPackOrder } from "./builder_pack_order.mjs";
 const require = createRequire(new URL("../desktop/package.json", import.meta.url));
 const { chromium } = require("playwright-core");
@@ -618,14 +619,12 @@ async function checkShaderPicker(page, out) {
   const initial = await page.evaluate(() => {
     const grid = document.querySelector(".shader-grid");
     const details = grid?.closest("details");
-    const controls = document.querySelector("details.author-controls");
+    const visual = document.querySelector(".visual-options");
     const summaryOf = (element) =>
       (element?.querySelector("summary")?.innerText || "")
         .replace(/\s+/g, " ")
         .trim();
-    const advanced = [...document.querySelectorAll("details")].find(
-      (item) => summaryOf(item) === "Advanced",
-    );
+    const advanced = document.querySelector(".game-options");
     const choices = document.querySelector(".shader-choices");
     const add = grid?.querySelector(":scope > .shader-add");
     const stray = [...document.querySelectorAll("button")].find((button) =>
@@ -664,12 +663,7 @@ async function checkShaderPicker(page, out) {
     }
     return {
       summary: summaryOf(details),
-      followsControls: !!(
-        controls &&
-        details &&
-        controls.compareDocumentPosition(details) &
-          Node.DOCUMENT_POSITION_FOLLOWING
-      ),
+      inVisual: details?.parentElement === visual,
       gridInAdvanced: !!advanced?.querySelector(".shader-grid"),
       bundle: /\bBundle\b/.test(choices?.innerText || ""),
       checkboxes: choices?.querySelectorAll("input[type='checkbox']").length || 0,
@@ -683,13 +677,13 @@ async function checkShaderPicker(page, out) {
     };
   });
 
-  if (initial.summary !== "Picture filters (shaders) · none selected") {
+  if (initial.summary !== "Picture filters None selected") {
     problems.push(
       `picture filters are not their own section titled with the count (summary is ${JSON.stringify(initial.summary)})`,
     );
   }
-  if (!initial.followsControls) {
-    problems.push("picture filters are not below Controls");
+  if (!initial.inVisual) {
+    problems.push("picture filters are not in Visual enhancements");
   }
   if (initial.gridInAdvanced) {
     problems.push("the shader catalogue is still inside Advanced");
@@ -743,7 +737,7 @@ async function checkShaderPicker(page, out) {
       .replace(/\s+/g, " ")
       .trim();
   });
-  if (one !== "Picture filters (shaders) · 1 selected") {
+  if (one !== "Picture filters 1 selected") {
     problems.push(
       `selecting one filter left the title as ${JSON.stringify(one)}`,
     );
@@ -772,7 +766,7 @@ async function checkShaderPicker(page, out) {
       checkbox: !!card?.querySelector("input"),
     };
   });
-  if (wash.title !== "Picture filters (shaders) · 2 selected") {
+  if (wash.title !== "Picture filters 2 selected") {
     problems.push(
       `selecting two filters left the title as ${JSON.stringify(wash.title)}`,
     );
@@ -927,7 +921,7 @@ async function checkShaderPicker(page, out) {
           .replace(/\s+/g, " ")
           .trim(),
       );
-      if (afterDrop !== "Picture filters (shaders) · 3 selected") {
+      if (afterDrop !== "Picture filters 3 selected") {
         problems.push(
           `adding a shader by drop left the title as ${JSON.stringify(afterDrop)}`,
         );
@@ -959,11 +953,7 @@ async function shaderText(page) {
 }
 
 async function openControls(page) {
-  const details = page.locator("details.author-controls");
-  await details.waitFor();
-  if (!(await details.evaluate((element) => element.open))) {
-    await details.locator("summary").first().click();
-  }
+  await page.getByRole("button", { name: "Controls", exact: true }).click();
   await page.locator(".controls-editor").waitFor();
 }
 
@@ -1053,7 +1043,10 @@ async function main() {
       waitUntil: "networkidle",
     });
     await page.getByRole("heading", { name: "Choose a game" }).waitFor();
-    if (checking) await checkPackOrder(page, dropRom, SHOTS);
+    if (checking) {
+      await checkPackOrder(page, dropRom, SHOTS);
+      await checkUpdateProgress(browser, page.url());
+    }
     if (!(await checkWhatTravels(page, checking ? null : out))) {
       code = 1;
       return;
@@ -1148,7 +1141,7 @@ async function main() {
     }
 
     await clickNext(page);
-    await page.getByRole("heading", { name: "Choose a menu" }).waitFor();
+    await page.getByRole("heading", { name: "Choose a menu and options" }).waitFor();
     const designs = await page
       .getByLabel("Menu design")
       .evaluate((select) =>
@@ -1186,17 +1179,22 @@ async function main() {
       return;
     }
 
+    const screen = page.locator(".screen-2");
+    const overflow = await screen.evaluate(el => el.scrollHeight - el.clientHeight);
+    if (SIZE.width >= 1140 && SIZE.height >= 820 && overflow > 1)
+      throw new Error("Menu cards require scrolling by " + overflow + "px");
+    await page.getByRole("button", { name: "Advanced", exact: true }).click();
     const playOptions = await page.evaluate(() => {
       const wanted = [
         "Keep playing in the background",
         "Autosave on quit",
       ];
-      const settings = document.querySelector(".menu-settings");
+      const settings = document.querySelector(".play-options");
       return wanted.map((label) => {
         const box = [...document.querySelectorAll("label")].find((item) =>
           (item.textContent || "").includes(label),
         );
-        const input = box?.querySelector("input");
+        const input = box?.control;
         return {
           label,
           present: !!box,
@@ -1214,7 +1212,7 @@ async function main() {
       playOptions.some(
         (option) =>
           !option.present ||
-          option.checked ||
+          option.checked !== (option.label === "Autosave on quit") ||
           !option.inSettings ||
           option.inDisclosure ||
           !option.help,
@@ -1227,11 +1225,12 @@ async function main() {
       return;
     }
     if (out) {
-      await page.locator(".menu-settings").screenshot({
+      await page.locator(".play-options").screenshot({
         path: path.join(out, "i4-options.png"),
       });
       console.log("shot i4-options.png");
     }
+    await page.locator(".panel-back").click();
 
     if (!checking) {
       for (const palette of ["blue", "green", "amber"]) {
@@ -1256,6 +1255,7 @@ async function main() {
       await page.getByRole("button", { name: "Blue" }).click();
       await waitForMenuImage(page, "blue");
 
+      await page.getByRole("button", { name: "Advanced", exact: true }).click();
       await page
         .getByRole("button", { name: "About startup logo", exact: true })
         .hover();
@@ -1263,6 +1263,7 @@ async function main() {
       await shot(page, path.join(out, "07-menu-help.png"));
       await page.keyboard.press("Escape");
 
+      await page.locator(".panel-back").click();
       await page.locator(".menu-settings details.advanced summary").click();
       await shot(page, path.join(out, "08-menu-customize.png"));
       await page.locator(".menu-settings .labeled-choice:has(#menu-sounds)").screenshot({
@@ -1317,12 +1318,8 @@ async function main() {
       }
     }
 
+    await page.getByRole("button", { name: "Visual enhancements" }).click();
     await openShaders(page);
-    // Opening picture filters must show the cards. On the Menu step the
-    // section is below a 445pt preview inside a scrolling content area, so
-    // opening it must scroll it into view.
-    // The scroll happens on the frame after the section opens, so we wait
-    // for it to settle instead of racing it.
     await page.waitForTimeout(400);
     const visible = await page.evaluate(() => {
       const details = [...document.querySelectorAll("details.advanced")].find(
@@ -1471,12 +1468,14 @@ async function main() {
         .click();
     }
 
+    await page.locator(".panel-back").click();
     if (!checking) {
-      const menu = page.getByRole("checkbox", { name: "Include game menu" });
-      await menu.uncheck();
+      const menu = page.getByLabel("Menu design");
+      const design = await menu.inputValue();
+      await menu.selectOption("none");
       await page.getByText("No in-game menu.").waitFor();
       await shot(page, path.join(out, "11-menu-off.png"));
-      await menu.check();
+      await menu.selectOption(design);
       await waitForMenuImage(page, "blue");
     }
 
@@ -1602,7 +1601,7 @@ async function main() {
         continue;
       }
       await clickNext(page);
-      await page.getByRole("heading", { name: "Choose a menu" }).waitFor();
+      await page.getByRole("heading", { name: "Choose a menu and options" }).waitFor();
       await openControls(page);
       const sharing = profiles().filter(
         (item) => item.system === profile.system,

@@ -22,6 +22,9 @@
 #include "../launch_resources.h"
 #include "../portable_fs.h"
 #include "pad_relay.h"
+#include "../shipped_settings.h"
+#include "content_dialog.h"
+#include "game_data_requests.h"
 #include "unpack.h"
 #include "supporting.h"
 #include "../../../../vendor/retroarch/rominabox_game_data.h"
@@ -560,6 +563,7 @@ static int run(char *accounts_root, char *previous_user_data) {
     wchar_t *player_wide;
     wchar_t *data_wide;
     DWORD code = 1;
+    int retried = 0;
     size_t index;
     static wchar_t opened[WIDE_PATH_CAP];
     char *opened_utf8 = NULL;
@@ -634,24 +638,39 @@ static int run(char *accounts_root, char *previous_user_data) {
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if (job)
         SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
+    if (rominabox_launch_tells_person())
+        quality_starting(resources, launch.data_dir);
     /* No console window. The player is a windowed program with a log, and a
      * console program in its place, such as the probe in the isolation
      * tests, would otherwise open a terminal on the screen. */
-    if (!CreateProcessW(player_wide, line, NULL, NULL, TRUE,
-                        CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
-                        NULL, data_wide, &startup, &process))
-        rominabox_launch_die("could not start the player");
-    if (job)
-        AssignProcessToJobObject(job, process.hProcess);
-    if (running_player)
-        *running_player = process.dwProcessId;
-    ResumeThread(process.hThread);
-    CloseHandle(process.hThread);
+    for (;;) {
+        wchar_t *command = _wcsdup(line);
+        if (!command || !CreateProcessW(player_wide, command, NULL, NULL, TRUE,
+                            CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+                            NULL, data_wide, &startup, &process))
+            rominabox_launch_die("could not start the player");
+        free(command);
+        if (job)
+            AssignProcessToJobObject(job, process.hProcess);
+        if (running_player)
+            *running_player = process.dwProcessId;
+        ResumeThread(process.hThread);
+        CloseHandle(process.hThread);
+        WaitForSingleObject(process.hProcess, INFINITE);
+        GetExitCodeProcess(process.hProcess, &code);
+        CloseHandle(process.hProcess);
+        if (retried || !rominabox_launch_tells_person())
+            break;
+        if (!code) {
+            quality_finished(launch.data_dir);
+            break;
+        }
+        if (!quality_retry(resources, launch.data_dir, quality_ask))
+            break;
+        retried = 1;
+    }
     if (log != INVALID_HANDLE_VALUE)
         CloseHandle(log);
-    WaitForSingleObject(process.hProcess, INFINITE);
-    GetExitCodeProcess(process.hProcess, &code);
-    CloseHandle(process.hProcess);
     if (job)
         CloseHandle(job);
     return (int)code;
@@ -694,6 +713,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
                     unpacked_folder, sizeof unpacked_folder, unpacked_program,
                     sizeof unpacked_program / sizeof unpacked_program[0]);
         game_folder(folder, sizeof folder);
+        settings_installer_folder(folder);
         rominabox_launch_join(resources, sizeof resources, folder, part_Resources);
         rominabox_read_game(resources, &game);
         if (game.sandbox) {

@@ -24,7 +24,7 @@ const FIRMWARE_PREFIX: &str = "firmware/";
 const ICON_PREFIX: &str = "assets/icon.";
 const BACKGROUND_PREFIX: &str = "assets/background.";
 const TEXTURES: &str = "content/texture-pack";
-const SOURCE_PACK: &str = "content/texture-pack/source.tar.zst";
+
 const MAX_ARCHIVE_ENTRIES: usize = 65_536;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
@@ -94,24 +94,48 @@ pub fn save_project(request: &ProjectSaveRequest) -> Result<ProjectArchiveResult
     )?;
     let game = &request.settings;
     let mut enhancements = game.enhancements.clone();
-    if let Some(pack) = enhancements.texture_pack.as_ref() {
+    for (index, pack) in enhancements.pack_paths().enumerate() {
         let adapter = crate::enhancements::for_game(&game.system, game.target.target())?
-            .textures.ok_or("This game doesn't support HD textures.")?;
+            .textures
+            .ok_or("This game doesn't support HD textures.")?;
         let plan = adapter.inspect(&game.rom, pack)?;
-        enhancements.texture_pack = Some(PathBuf::from(TEXTURES));
-        if let Some(conversion) = plan.conversion {
+        let prefix = if index == 0 {
+            "texture-pack".to_string()
+        } else {
+            format!("texture-pack-{index}")
+        };
+        if pack.is_file()
+            && (plan.conversion.is_some()
+                || !adapter.keeps_zip()
+                || pack
+                    .extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("7z")))
+        {
+            let name = if plan.conversion.is_some() {
+                "source.tar.zst"
+            } else if pack
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("7z"))
+            {
+                "source.7z"
+            } else {
+                "source.zip"
+            };
+            let relative = Path::new(&prefix).join(name);
             content.files.push(content::ContentFile {
-                source: conversion.source,
-                relative: PathBuf::from(SOURCE_PACK.strip_prefix(CONTENT_PREFIX).unwrap()),
+                source: pack.clone(),
+                relative: relative.clone(),
                 role: content::FileRole::Named,
                 staging: content::Staging::Copy,
             });
-            enhancements.texture_pack = Some(PathBuf::from(SOURCE_PACK));
-        }
-        for mut file in plan.files {
-            file.relative = Path::new("texture-pack").join(file.relative);
-            file.role = content::FileRole::Named;
-            content.files.push(file);
+            *pack = PathBuf::from(archive_content_name(&relative)?);
+        } else {
+            *pack = PathBuf::from(format!("content/{prefix}"));
+            for mut file in plan.files {
+                file.relative = Path::new(&prefix).join(file.relative);
+                file.role = content::FileRole::Named;
+                content.files.push(file);
+            }
         }
     }
     refuse_existing(&request.archive_path, "project archive")?;
@@ -286,7 +310,7 @@ pub fn open_project(request: &ProjectOpenRequest) -> Result<OpenProject, String>
         extract_asset(&mut archive, name, root, MAX_ASSET_BYTES)?;
     }
     let mut stored = manifest.game;
-    if let Some(path) = &mut stored.enhancements.texture_pack {
+    for path in stored.enhancements.pack_paths() {
         *path = root.join(&*path);
     }
     let firmware = stored
@@ -402,11 +426,26 @@ fn validate_manifest(manifest: &ProjectManifest, names: &[String]) -> Result<(),
     for name in &manifest.assets.content {
         validate_prefixed_path(name, CONTENT_PREFIX)?;
     }
-    if let Some(path) = &game.enhancements.texture_pack {
-        let present = if path == Path::new(SOURCE_PACK) {
-            manifest.assets.content.iter().any(|p| p == SOURCE_PACK)
+    for (index, (path, _)) in game.enhancements.packs().enumerate() {
+        let folder = if index == 0 {
+            TEXTURES.to_string()
         } else {
-            path == Path::new(TEXTURES) && manifest.assets.content.iter().any(|p| p.starts_with("content/texture-pack/"))
+            format!("{TEXTURES}-{index}")
+        };
+        let prefix = format!("{folder}/");
+        let present = if path == Path::new(&folder) {
+            manifest
+                .assets
+                .content
+                .iter()
+                .any(|p| p.starts_with(&prefix))
+        } else {
+            ["source.tar.zst", "source.zip", "source.7z"]
+                .iter()
+                .any(|n| {
+                    let name = format!("{prefix}{n}");
+                    path == Path::new(&name) && manifest.assets.content.contains(&name)
+                })
         };
         if !present {
             return Err("The texture pack is missing from this project.".into());
@@ -433,7 +472,11 @@ fn validate_manifest(manifest: &ProjectManifest, names: &[String]) -> Result<(),
 
 fn validate_settings(settings: &Game) -> Result<(), String> {
     validate_choices(settings)?;
-    if settings.enhancements.game_patches.is_some() || settings.enhancements.imported.is_some() {
+    if !settings.enhancements.patch_files.is_empty()
+        || settings.enhancements.only_patch_files
+        || settings.enhancements.game_patches.is_some()
+        || settings.enhancements.imported.is_some()
+    {
         crate::enhancements::for_game(&settings.system, settings.target.target())?
             .apply_to_game(&settings.enhancements, &settings.rom)?;
     }

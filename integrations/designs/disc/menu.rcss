@@ -295,6 +295,8 @@ body.overlay .notice.leaving { opacity: 0; top: -44dp; transition: top opacity d
 #brightness-level:hover #brightness-level-thumb, #contrast-level:hover #contrast-level-thumb { background-color: design(edge); border-color: design(highlight); }
 #brightness-level.focused #brightness-level-thumb, #contrast-level.focused #contrast-level-thumb { background-color: design(focus); border-color: design(highlight); border-left-width: 3dp; }
 #brightness-level.dragging #brightness-level-thumb, #contrast-level.dragging #contrast-level-thumb { background-color: design(highlight); border-color: design(ink); }
+.video-quality .setting-state { margin-left: 18dp; color: design(muted); }
+.video-quality { position: absolute; left: 24dp; top: 296dp; }
 .video-fullscreen { position: absolute; left: 24dp; top: 168dp; }
 .video-shaders { position: absolute; left: 24dp; top: 232dp; }
 #video-back, #data-back { position: absolute; left: 766dp; top: 508dp; width: 176dp; height: 36dp; line-height: 36dp; font-family: Silkscreen; font-size: 14dp; border-width: 1dp; text-align: center; }
@@ -341,7 +343,11 @@ body.overlay .notice.leaving { opacity: 0; top: -44dp; transition: top opacity d
  * colour. */
 body.overlay.paused-in-background { background-color: design(veil); }
 #background-pause { display: none; position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 95; }
-body.paused-in-background #background-pause { display: flex; justify-content: center; align-items: center; }
+#editing-title { display: none; font-size: 22dp; color: design(ink); }
+body.editing-settings #background-pause-title { display: none; }
+body.editing-settings #editing-title { display: block; }
+body.editing-settings #background-pause { background-color: design(veil); }
+body.editing-settings #background-pause, body.paused-in-background #background-pause { display: flex; justify-content: center; align-items: center; }
 #background-pause-card { display: flex; align-items: center; padding: 18dp; background-color: design(surface); border: 1dp design(highlight); }
 #background-pause-logo { width: 100dp; height: 100dp; padding: 10dp; background-color: design(screen); border: 1dp design(rule); }
 #background-pause-words { margin-left: 20dp; }
@@ -426,3 +432,7 @@ body.overlay #unlock-row[data-notice=slot] { display: block; }
 .data-dialog-copy { font-size: 14dp; line-height: 26dp; max-width: 700dp; color: design(ink); }
 .data-dialog-actions { margin-top: 32dp; }
 .data-dialog-actions button.disabled { opacity: 0.4; }
+#quality-panel .list-actions .quality-edit { left: 544dp; width: 206dp; }
+#quality-panel .list-actions .quality-reset { left: 288dp; width: 240dp; }
+#game-settings-status { position: absolute; top: 378dp; left: 24dp; width: 680dp; font-size: 13dp; color: design(muted); }
+#quality-panel .list-row-title, #quality-panel .list-row-detail { left: 12dp; }

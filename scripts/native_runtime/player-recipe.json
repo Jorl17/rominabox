@@ -141,9 +141,11 @@
     "comment-common": "HAVE_CONFIG_MK turns off the makefile's stop when configure's sources are newer than config.mk: the build's configure.mk runs configure again whenever they are, and configure keeps an unchanged config.mk as it was.",
     "macos": [
       "LDFLAGS += -framework QuartzCore",
-      "LDFLAGS += -Wl,-dead_strip"
+      "LDFLAGS += -Wl,-dead_strip",
+      "CFLAGS += -Os",
+      "CXXFLAGS += -Os"
     ],
-    "comment-macos": "dead_strip removes the functions nothing calls, which makes the Mac player smaller.",
+    "comment-macos": "Optimise the frontend for size and drop unused functions in both slices of a universal player. Core builds are independent.",
     "windows": [
       "LDFLAGS += -static",
       "CFLAGS += -Os",

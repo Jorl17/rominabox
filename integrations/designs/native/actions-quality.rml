@@ -1,0 +1,2 @@
+<button id="quality-reset" class="menu-action list-control quality-reset">RESTORE DEFAULT</button>
+<button id="quality-edit" class="menu-action list-control quality-edit">EDIT CUSTOM</button>

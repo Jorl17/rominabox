@@ -358,7 +358,7 @@ impl Library {
             let content = resources.join("content");
             for path in std::iter::once(&mut recipe.game.rom)
                 .chain(recipe.game.files.added.iter_mut())
-                .chain(recipe.game.enhancements.texture_pack.iter_mut())
+                .chain(recipe.game.enhancements.pack_paths())
             {
                 if let Ok(relative) = path.strip_prefix(&content) {
                     *path = folder.root.join(relative);

@@ -9,12 +9,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod codes;
 mod discovery;
 pub mod import;
+mod quality;
+pub(crate) mod player;
 pub use discovery::{Available, Query};
 mod patches;
+mod pnach;
 pub use patches::GamePatches;
 use patches::PatchSource;
+pub use pnach::PatchFile;
 mod dolphin;
 pub(crate) use dolphin::gamecube_ipl;
 mod pcee2;
@@ -60,25 +65,67 @@ pub enum Setting {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct Selection {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub patch_files: Vec<PatchFile>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only_patch_files: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub additional_texture_packs: Vec<PackChoice>,
     pub choices: BTreeMap<Setting, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub texture_pack: Option<PathBuf>,
+    /// Re-encode BC7 replacements as BC3 only when staging the exported copy.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub convert_bc7: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub imported: Option<import::Imported>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub game_patches: Option<GamePatches>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PackChoice {
+    pub path: PathBuf,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub convert_bc7: bool,
+}
+
 impl Selection {
+    /// Keep the first pack in the original project fields.
+    pub fn packs(&self) -> impl Iterator<Item = (&Path, bool)> {
+        self.texture_pack
+            .as_deref()
+            .map(|p| (p, self.convert_bc7))
+            .into_iter()
+            .chain(
+                self.additional_texture_packs
+                    .iter()
+                    .map(|p| (p.path.as_path(), p.convert_bc7)),
+            )
+    }
+
+    pub(crate) fn pack_paths(&mut self) -> impl Iterator<Item = &mut PathBuf> {
+        self.texture_pack.iter_mut().chain(
+            self.additional_texture_packs
+                .iter_mut()
+                .map(|p| &mut p.path),
+        )
+    }
+
     pub fn is_default(&self) -> bool {
-        self.choices.is_empty()
+        self.patch_files.is_empty()
+            && !self.only_patch_files
+            && self.choices.is_empty()
+            && self.additional_texture_packs.is_empty()
+            && !self.convert_bc7
             && self.texture_pack.is_none()
             && self.imported.is_none()
             && self.game_patches.is_none()
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Group {
     Picture,
@@ -128,6 +175,10 @@ const WIDE: &str =
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
     pub controls: Vec<Control>,
+    #[serde(skip)]
+    scales: Option<[&'static str; 5]>,
+    #[serde(skip)]
+    live_quality: bool,
     pub textures: Option<TextureAdapter>,
     pub settings_import: Option<import::Adapter>,
     pub conversion: Vec<DiscFormat>,
@@ -177,13 +228,18 @@ impl Profile {
     fn flicker(&mut self, option: &'static str) {
         self.control(
             Setting::ReduceFlicker,
-            Group::Picture,
+            Group::Compatibility,
             "Reduce flicker",
             "Keep more moving objects visible in busy scenes. Some games rely on the original limit for special effects.",
             Binding::Option(option),
             "disabled",
             SWITCH,
         );
+    }
+
+    /// Declare the ordered resolutions available to the quality presets.
+    fn scales(&mut self, factors: &[(&'static str, &'static str)]) {
+        self.scales = Some([0, 1, 2, 3, 5].map(|index| factors[index].0));
     }
 
     fn detail(&mut self, option: &'static str, values: &[(&'static str, &'static str)]) {
@@ -198,6 +254,14 @@ impl Profile {
         );
     }
 
+    pub(crate) fn read_patch(&self, rom: &Path, path: &Path) -> Result<PatchFile, String> {
+        let options = self
+            .patch_source
+            .and_then(|s| s.choices(rom))
+            .ok_or("Choose a supported game for this patch.")?;
+        PatchFile::read(&options, path)
+    }
+
     pub(crate) fn apply_to_game(
         &self,
         selection: &Selection,
@@ -205,8 +269,11 @@ impl Profile {
     ) -> Result<Applied, String> {
         let mut applied = self.apply(selection)?;
         if let Some(source) = self.patch_source {
-            applied.game_settings = source.selected(rom, selection)?;
-        } else if selection.game_patches.is_some() {
+            source.configure(rom, selection, &mut applied)?;
+        } else if selection.game_patches.is_some()
+            || !selection.patch_files.is_empty()
+            || selection.only_patch_files
+        {
             return Err("This game doesn’t support game patches.".into());
         }
         Ok(applied)
@@ -215,6 +282,11 @@ impl Profile {
     /// Reject a project that asks for an unavailable setting or a value outside
     /// its declared list. Only values from the declaration reach an options file.
     pub(crate) fn apply(&self, selection: &Selection) -> Result<Applied, String> {
+        if (selection.convert_bc7 || !selection.additional_texture_packs.is_empty())
+            && selection.texture_pack.is_none()
+        {
+            return Err("Add a texture pack before choosing conversion.".into());
+        }
         if selection.texture_pack.is_some() && self.textures.is_none() {
             return Err("This game doesn't support HD texture packs.".into());
         }
@@ -287,6 +359,8 @@ pub(crate) struct Applied {
     pub options: Vec<PixelOption>,
     pub ini: String,
     pub game_settings: Option<(String, String)>,
+    pub codes: Option<String>,
+    pub patch_files: Vec<(String, String)>,
 }
 
 impl Applied {
@@ -331,6 +405,7 @@ pub fn profile(core: &Core, target: Target) -> Profile {
     if core.supports("chd") && core.supports("cue") {
         p.conversion.push(DiscFormat::CdCue);
     }
+    p.patch_source = codes::source(&core.component);
     match core.component.as_str() {
         "pcee2" => return pcee2::profile(target),
         "flycast" => {
@@ -348,17 +423,16 @@ pub fn profile(core: &Core, target: Target) -> Profile {
             p.control(Language,Group::Compatibility,"Console language",
                 "Some games follow the language set on the console.",Key("reicast_language"),"English",
                 &[("English","English"),("French","French"),("German","German"),("Italian","Italian"),("Japanese","Japanese"),("Spanish","Spanish")]);
-            p.detail(
-                "reicast_internal_resolution",
-                &[
+            let resolutions = &[
                     ("640x480", "1× (Original)"),
                     ("1280x960", "2×"),
                     ("1920x1440", "3×"),
                     ("2560x1920", "4×"),
                     ("3200x2400", "5×"),
                     ("3840x2880", "6×"),
-                ],
-            );
+                ];
+            p.detail("reicast_internal_resolution", resolutions);
+            p.scales(resolutions);
             p.control(
                 Widescreen,
                 Group::Picture,
@@ -374,6 +448,7 @@ pub fn profile(core: &Core, target: Target) -> Profile {
             let mut values = vec![("0", "Automatic")];
             values.extend_from_slice(&FACTORS[..8]);
             p.detail("mupen64plus-EnableNativeResFactor", &values);
+            p.scales(FACTORS);
             p.control(
                 Widescreen,
                 Group::Picture,
@@ -406,6 +481,7 @@ pub fn profile(core: &Core, target: Target) -> Profile {
                 "Can reduce pauses during play. Large packs need more memory and take longer to start.",
                 Key("dolphin_cache_custom_textures"), "disabled", SWITCH);
             p.detail("dolphin_efb_scale", FACTORS);
+            p.scales(FACTORS);
             p.control(
                 Widescreen,
                 Group::Picture,

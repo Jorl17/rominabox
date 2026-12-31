@@ -1,4 +1,5 @@
 import {
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   rmdirSync,
@@ -174,6 +175,128 @@ describe("a file dropped on the window", () => {
       rmdirSync(root);
     });
 
+    it("lets the author select emulator codes dropped before a cartridge", async () => {
+      const rom = join(root, "Example.md");
+      const codes = join(root, "Camera.CHT");
+      writeFileSync(rom, Buffer.alloc(512));
+      writeFileSync(
+        codes,
+        'cheats = 1\ncheat0_desc = "Camera"\ncheat0_code = "AAAA-BBBB"\ncheat0_enable = false\n',
+      );
+      try {
+        await drop(codes);
+        expect(shell.identified).toEqual([]);
+        await drop(rom);
+        expect(shell.identified).toEqual([rom]);
+        const label = container.querySelector<HTMLLabelElement>(
+          ".native-patches label",
+        )!;
+        expect(label.textContent).toBe("Camera");
+        const box = label.control as HTMLInputElement;
+        expect(box.checked).toBe(false);
+        await act(async () => box.click());
+        expect(box.checked).toBe(true);
+        expect(container.textContent).not.toContain("Use only my patch files");
+      } finally {
+        unlinkSync(codes);
+        unlinkSync(rom);
+      }
+    });
+
+    it("keeps a valid pack and names the broken archive from the same drop", async () => {
+      const bad = join(root, "Broken.7z");
+      writeFileSync(bad, "truncated");
+      try {
+        await drop(bad, game, pack);
+        expect(container.querySelector(".pack-line strong")?.textContent).toBe(
+          "SLUS-25012",
+        );
+        expect(container.textContent).toContain("Broken.7z");
+      } finally {
+        unlinkSync(bad);
+      }
+    });
+
+    it("orders HD packs dropped with a game and keeps the remaining pack", async () => {
+      const second = join(root, "Interface");
+      mkdirSync(second);
+      copyFileSync(join(pack, texture), join(second, texture));
+      try {
+        await drop(game, pack, second);
+        const names = () =>
+          [...container.querySelectorAll(".pack-line strong")].map(
+            (n) => n.textContent,
+          );
+        expect(names()).toEqual(["SLUS-25012", "Interface"]);
+        expect(container.querySelector(".texture-pack > .note")).toBeNull();
+        await act(async () =>
+          container
+            .querySelector<HTMLButtonElement>(
+              '[aria-label="Move Interface up"]',
+            )!
+            .click(),
+        );
+        expect(names()).toEqual(["Interface", "SLUS-25012"]);
+        await click("Remove pack");
+        expect(names()).toEqual(["SLUS-25012"]);
+      } finally {
+        unlinkSync(join(second, texture));
+        rmdirSync(second);
+      }
+    });
+
+    it("keeps the author's patch choices when switching between external and included patches", async () => {
+      const iso = Buffer.alloc(26 * 2048);
+      const entry = (
+        offset: number,
+        name: string,
+        sector: number,
+        length: number,
+      ) => {
+        iso[offset] = (34 + name.length) & ~1;
+        iso.writeUInt32LE(sector, offset + 2);
+        iso.writeUInt32LE(length, offset + 10);
+        iso[offset + 32] = name.length;
+        iso.write(name, offset + 33);
+        return iso[offset];
+      };
+      iso.write("\x01CD001\x01", 16 * 2048);
+      entry(16 * 2048 + 156, "\0", 20, 2048);
+      iso[16 * 2048 + 156 + 25] = 2;
+      const config = "BOOT2 = cdrom0:\\SCUS_974.81;1\r\n";
+      const size = entry(20 * 2048, "SYSTEM.CNF;1", 23, config.length);
+      entry(20 * 2048 + size, "SCUS_974.81;1", 24, 2048);
+      iso.write(config, 23 * 2048);
+      iso.write("\x7fELF", 24 * 2048);
+      iso.writeUInt32LE(0x464c457f ^ 0x2f123fd8, 24 * 2048 + 4);
+      writeFileSync(game, iso);
+      const file = join(root, "Test.pnach");
+      writeFileSync(file, "[Camera]\npatch=1,EE,00000020,word,00000000\n");
+      try {
+        await drop(file, game);
+        const box = (text: string) =>
+          [
+            ...container.querySelectorAll<HTMLLabelElement>(
+              ".native-patches label",
+            ),
+          ].find((label) => label.textContent === text)?.control as
+            HTMLInputElement | undefined;
+        expect(box("Camera")?.checked).toBe(true);
+        expect(container.querySelector(".patch-scope .note")).toBeNull();
+        expect(box("High-Res Mode")?.checked).toBe(true);
+        expect(box("Widescreen 16:9")?.checked).toBe(true);
+        await act(async () => box("High-Res Mode")!.click());
+        await act(async () => box("Use only my patch files")!.click());
+        expect(box("High-Res Mode")).toBeUndefined();
+        expect(container.querySelector(".patch-scope .note")).toBeNull();
+        expect(box("Camera")?.checked).toBe(true);
+        await act(async () => box("Use only my patch files")!.click());
+        expect(box("High-Res Mode")?.checked).toBe(false);
+      } finally {
+        unlinkSync(file);
+      }
+    });
+
     it("returns from Installed games with the pending texture pack intact", async () => {
       await drop(pack);
       const open = container.querySelector<HTMLButtonElement>(
@@ -185,7 +308,7 @@ describe("a file dropped on the window", () => {
       const back = container.querySelector<HTMLButtonElement>(
         '.game-data [aria-label="Back to builder"]',
       )!;
-      expect(back).not.toBeNull();
+      expect(back.textContent).toBe("Installed games");
       await act(async () => back.click());
       expect(document.activeElement).toBe(open);
       expect(container.querySelector(".game-data")).toBeNull();
@@ -205,7 +328,7 @@ describe("a file dropped on the window", () => {
         ?.textContent;
     const expectApplied = () => {
       expect(container.querySelector(".error")?.textContent).toBeUndefined();
-      expect(applied()).toBe("Applied · SLUS-25012");
+      expect(applied()).toBe("SLUS-25012");
       expect(container.querySelector(".traveling")?.textContent).not.toContain(
         "SLUS-25012",
       );
@@ -249,7 +372,7 @@ describe("a file dropped on the window", () => {
       },
     );
 
-    it("marks an Android pack for conversion and clears the warning for a desktop pack", async () => {
+    it("keeps the Android conversion warning when a desktop pack is added", async () => {
       const mobile = join(root, "Android.tar.zst");
       // One synthetic 4×4 KTX texture in a zstd-compressed tar.
       writeFileSync(
@@ -262,7 +385,7 @@ describe("a file dropped on the window", () => {
       try {
         await drop(mobile);
         await drop(game);
-        expect(applied()).toBe("Applied · Android.tar.zst");
+        expect(applied()).toBe("Android.tar.zst");
         const warning = () =>
           container.querySelector<HTMLButtonElement>(
             'button[aria-label="Texture pack conversion"]',
@@ -279,6 +402,9 @@ describe("a file dropped on the window", () => {
           container.querySelector<HTMLDetailsElement>(".texture-pack")?.open,
         ).toBe(false);
         await drop(pack);
+        expect(applied()).toBe("2 added");
+        expect(warning()).not.toBeNull();
+        await click("Remove pack");
         expectApplied();
         expect(warning()).toBeNull();
       } finally {
@@ -354,7 +480,7 @@ describe("a file dropped on the window", () => {
       expect(container.querySelector(".error")?.textContent).toContain(
         "Add files",
       );
-      expect(applied()).toBe("Applied · SLUS-25012");
+      expect(applied()).toBe("SLUS-25012");
       expect(shell.files).toEqual([]);
       await drop(pack);
       expectApplied();
@@ -375,12 +501,61 @@ describe("a file dropped on the window", () => {
         expect(container.querySelector(".error")?.textContent).toContain(
           "HD textures",
         );
-        expect(applied()).toBe("Applied · SLUS-25012");
+        expect(applied()).toBe("SLUS-25012");
         expect(shell.identified).toEqual([game]);
         expect(shell.files).toEqual([]);
       } finally {
         unlinkSync(archive);
       }
+    });
+
+    it("offers BC7 conversion on drop and lets the author undo or replace it", async () => {
+      const file = join(pack, "abcd-00001234.dds");
+      const dds = Buffer.alloc(164);
+      dds.write("DDS ");
+      dds.write("DX10", 84);
+      for (const [offset, field] of [
+        [4, 124],
+        [8, 0x81007],
+        [12, 4],
+        [16, 4],
+        [20, 16],
+        [76, 32],
+        [80, 4],
+        [128, 98],
+        [132, 3],
+        [140, 1],
+      ])
+        dds.writeUInt32LE(field, offset);
+      writeFileSync(file, dds);
+      try {
+        await drop(pack, game);
+        expectApplied();
+        const notice = () =>
+          container.querySelector(".texture-compatibility")?.textContent;
+        expect(notice()).toContain("Some computers can’t display this pack.");
+        const info = container.querySelector<HTMLButtonElement>(
+          '[aria-label="About texture compatibility"]',
+        )!;
+        act(() => info.focus());
+        expect(document.querySelector("[role=tooltip]")?.textContent).toContain(
+          "BC3",
+        );
+        await click("Convert for wider compatibility");
+        expect(notice()).toContain("will be converted when you export");
+        await click("Undo");
+        expect(notice()).toContain("Convert for wider compatibility");
+        await click("Convert for wider compatibility");
+        await click("Remove pack");
+        expect(notice()).toBeUndefined();
+        await drop(pack);
+        expect(notice()).toContain("Convert for wider compatibility");
+      } finally {
+        unlinkSync(file);
+      }
+      await drop(pack);
+      expectApplied();
+      expect(container.querySelector(".texture-compatibility")).toBeNull();
     });
 
     it("applies the pack from Add files and keeps the other files", async () => {

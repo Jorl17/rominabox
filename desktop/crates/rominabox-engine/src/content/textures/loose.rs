@@ -223,7 +223,7 @@ pub(super) fn looks_like_flycast(root: &Path) -> Result<bool, String> {
     })
 }
 
-fn flycast_filename(path: &Path) -> Option<String> {
+pub(super) fn flycast_filename(path: &Path) -> Option<String> {
     let extension = extension_of(path);
     if !matches!(extension.as_str(), "jpg" | "jpeg" | "png") {
         return None;
@@ -285,7 +285,7 @@ pub(super) fn looks_like_rice(root: &Path) -> Result<bool, String> {
 
 // Build the exact Rice filename expected by GLideN64 on case-sensitive
 // systems, including optional palette IDs and wildcard texture IDs.
-fn rice_filename(title: &str, path: &Path) -> Option<String> {
+pub(super) fn rice_filename(title: &str, path: &Path) -> Option<String> {
     let name = path.file_name()?.to_str()?;
     let (game, data) = name.split_once('#')?;
     if !title.eq_ignore_ascii_case(game) {

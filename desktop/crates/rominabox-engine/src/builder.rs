@@ -402,21 +402,53 @@ fn fill_game(
             host
         }
     };
-    if let Some(pack) = drop.texture_pack {
+    if drop.texture_pack.is_some() || !drop.patch_files.is_empty() {
         let mut selection: crate::enhancements::Selection = match request.remove("enhancements") {
-            Some(value) => serde_json::from_value(value)
-                .map_err(|error| format!("enhancements: {error}"))?,
+            Some(value) => {
+                serde_json::from_value(value).map_err(|error| format!("enhancements: {error}"))?
+            }
             None => Default::default(),
         };
-        if selection.texture_pack.as_ref().is_some_and(|existing| existing != &pack) {
-            return Err("Choose one HD texture pack at a time.".into());
+        let system = request
+            .get("system")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let profile = crate::enhancements::for_game(system, target.target())?;
+        for pack in drop
+            .texture_pack
+            .into_iter()
+            .chain(drop.additional_texture_packs)
+        {
+            if selection.packs().any(|(p, _)| p == pack) {
+                continue;
+            }
+            profile
+                .textures
+                .ok_or("This game doesn't support HD textures.")?
+                .inspect(&rom, &pack)
+                .map_err(|error| {
+                    format!(
+                        "{} — {error}",
+                        pack.file_name().unwrap_or_default().to_string_lossy()
+                    )
+                })?;
+            if selection.texture_pack.is_none() {
+                selection.texture_pack = Some(pack);
+            } else {
+                selection
+                    .additional_texture_packs
+                    .push(crate::enhancements::PackChoice {
+                        path: pack,
+                        convert_bc7: false,
+                    });
+            }
         }
-        let system = request.get("system").and_then(Value::as_str).unwrap_or_default();
-        crate::enhancements::for_game(system, target.target())?
-            .textures
-            .ok_or("This game doesn't support HD textures.")?
-            .inspect(&rom, &pack)?;
-        selection.texture_pack = Some(pack);
+        for path in drop.patch_files {
+            let file = profile.read_patch(&rom, &path)?;
+            if !selection.patch_files.contains(&file) {
+                selection.patch_files.push(file);
+            }
+        }
         request.insert("enhancements".into(), json!(selection));
     }
     Ok((identified, target))

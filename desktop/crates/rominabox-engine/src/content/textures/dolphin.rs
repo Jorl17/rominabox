@@ -39,7 +39,7 @@ fn decimal(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())
 }
 
-fn texture_name(path: &Path) -> Option<&str> {
+pub(super) fn texture_name(path: &Path) -> Option<&str> {
     if !matches!(extension_of(path).as_str(), "dds" | "png") {
         return None;
     }
@@ -142,10 +142,17 @@ pub(super) fn inspect(game: &Path, root: &Path) -> Result<TexturePack, String> {
             ));
         }
         let size = metadata(path)?.len();
-        if !File::open(path).is_ok_and(|f| image_header(f, &extension_of(path), size)) {
-            return Err(format!(
-                "We couldn't read {name}. Choose a complete texture folder."
-            ));
+        match File::open(path)
+            .ok()
+            .and_then(|f| super::image_format(f, &extension_of(path), size))
+        {
+            Some(super::ImageFormat::Bc7) => pack.bc7.loose(path),
+            Some(super::ImageFormat::Other) => (),
+            None => {
+                return Err(format!(
+                    "We couldn't read {name}. Choose a complete texture folder."
+                ))
+            }
         }
     }
     pack.count = names.len();

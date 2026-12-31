@@ -139,3 +139,72 @@ fn android_pack_in_a_mac_bundle() {
     let result = export_game(&request, &AtomicBool::new(false), |_| {}).unwrap();
     check_output(&result.app_path.join("Contents/Resources/content"));
 }
+
+#[test]
+fn combine_two_android_packs_with_a_later_zip_after_reopening_the_project() {
+    use rominabox_engine::enhancements::PackChoice;
+    use std::io::{Cursor, Write};
+    let root = workspace();
+    let mut request = disc_game(&root);
+    let first = root.join("one.tar.zst");
+    let second = root.join("two.tar.zst");
+    archive(&first, ID, 4);
+    archive(&second, "ff00aa-00001111", 4);
+    let path = root.join("icons.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+    let mut png = Cursor::new(Vec::new());
+    image::RgbaImage::new(4, 4)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    zip.start_file(
+        format!("replacements/{ID}.png"),
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    zip.write_all(png.get_ref()).unwrap();
+    zip.finish().unwrap();
+    let settings = &mut request.game.enhancements;
+    settings.texture_pack = Some(first);
+    settings.additional_texture_packs = vec![
+        PackChoice {
+            path: second,
+            convert_bc7: false,
+        },
+        PackChoice {
+            path,
+            convert_bc7: false,
+        },
+    ];
+    let archive_path = root.join("merged.rominabox");
+    save_project(&ProjectSaveRequest {
+        archive_path: archive_path.clone(),
+        settings: request.game.clone(),
+    })
+    .unwrap();
+    request.game = open_project(&ProjectOpenRequest {
+        archive_path,
+        extraction_dir: root.join("opened"),
+    })
+    .unwrap()
+    .settings;
+    assert_eq!(request.game.enhancements.packs().count(), 3);
+    let data = request.output_dir.join("Hotkey Isolation Data");
+    export_game(&request, &AtomicBool::new(false), |_| {}).unwrap();
+    assert!(!data.join(OUTPUT).exists());
+    assert_eq!(
+        fs::read(data.join(OUTPUT).with_extension("png")).unwrap(),
+        *png.get_ref()
+    );
+    let other = fs::read(data.join(OUTPUT).with_file_name("ff00aa-00001111.dds")).unwrap();
+    assert_eq!(&other[84..88], b"DXT5");
+    request.game.enhancements.additional_texture_packs.reverse();
+    std::mem::swap(
+        &mut request.game.enhancements.additional_texture_packs[0].path,
+        request.game.enhancements.texture_pack.as_mut().unwrap(),
+    );
+    request.output_dir = root.join("reversed");
+    let data = request.output_dir.join("Hotkey Isolation Data");
+    export_game(&request, &AtomicBool::new(false), |_| {}).unwrap();
+    assert!(data.join(OUTPUT).exists());
+    assert!(!data.join(OUTPUT).with_extension("png").exists());
+}

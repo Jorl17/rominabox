@@ -40,8 +40,80 @@
   cursor: pointer;
   font-weight: 700;
 }
-.settings-replace {
-  display: block;
+
+.settings-import .import-link,
+.settings-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.settings-import .import-link .text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--accent);
   font-size: 12px;
+  text-align: left;
+  font-weight: 650;
+}
+.settings-import .import-link .text-button:hover {
+  text-decoration: underline;
+}
+.settings-import small {
+  font-weight: 600;
   color: var(--muted);
+  font-size: 11px;
+}
+.settings-dialog.pop-up {
+  width: min(620px, 92vw);
+  max-width: 92vw;
+  max-height: 84svh;
+  color: var(--ink);
+  padding: 24px 28px;
+  font-weight: 500;
+  overflow: auto;
+}
+.settings-dialog::backdrop {
+  background: color-mix(in srgb, var(--ink) 44%, transparent);
+}
+.settings-heading {
+  justify-content: space-between;
+}
+.settings-heading h2 {
+  font-size: 21px;
+}
+.settings-dialog .import-scope {
+  font-weight: 650;
+  color: var(--accent);
+  font-size: 13px;
+  margin: 5px 0 18px;
+}
+.settings-dialog textarea {
+  width: 100%;
+  padding: 8px;
+  border: 2px solid var(--ink);
+  resize: vertical;
+  font: 13px monospace;
+}
+.settings-body .settings-actions button {
+  font-size: 12px;
+}
+.settings-body .settings-actions .secondary:first-child {
+  background: var(--panel);
+  color: var(--paper);
+}
+.settings-body .settings-actions .secondary:first-child:hover {
+  background: var(--accent);
+}
+.settings-body .changes h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+}
+.settings-before {
+  color: var(--muted);
+  margin-left: 10px;
+}
+.settings-dialog .settings-heading h2 {
+  font-size: 21px;
 }

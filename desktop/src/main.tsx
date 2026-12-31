@@ -1,5 +1,8 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { native } from "./bridge";
+import { RunningSettings } from "./InstalledSettings";
 import { App } from "./App";
 import designs from "../designs.json";
 import roles from "../brand.json";
@@ -19,6 +22,10 @@ for (const [role, source] of Object.entries(roles)) {
 }
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <App />
+    {native && getCurrentWindow().label.startsWith("editor-") ? (
+      <RunningSettings />
+    ) : (
+      <App />
+    )}
   </React.StrictMode>,
 );

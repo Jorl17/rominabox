@@ -175,6 +175,7 @@ impl Packager for WindowsPackager {
 
     fn runtime_bytes(&self) -> Result<u64, ExportError> {
         Ok(tree_size(&self.player)?
+            + tree_size(&self.app.join("Runtime/editor-install.exe"))?
             + tree_size(&self.launcher)?
             + tree_size(&self.core)?
             + tree_size(&self.resources.join(app_file!(MenuAssets)))?

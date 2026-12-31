@@ -39,11 +39,31 @@ function presetNames(ids: string[]) {
     .map((preset) => preset.name);
 }
 
+function card(name: string) {
+  const b = container.querySelector<HTMLButtonElement>(
+    '.menu-card[aria-label="' + name + '"]',
+  )!;
+  expect(b).toBeTruthy();
+  act(() => click(b));
+}
+function backToCards() {
+  act(() => click(container.querySelector<HTMLButtonElement>(".panel-back")!));
+}
+function menuDesign(name: string) {
+  const picker = container.querySelector<HTMLSelectElement>(
+    '[aria-label="Menu design"]',
+  )!;
+  act(() => {
+    picker.value = name;
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
 describe("App workflow", () => {
   it("puts help outside scrolling content and outside checkbox activation", async () => {
     await openMenu();
+    card("Advanced");
     const help = container.querySelector(
-      ".heading-row .help-button",
+      ".advanced-page .help-button",
     ) as HTMLButtonElement;
     expect(help.closest("label")).toBeNull();
     act(() => help.focus());
@@ -56,7 +76,9 @@ describe("App workflow", () => {
 
   it("keeps menu options and startup logo state in the workflow", async () => {
     await openMenu();
-    expect(container.querySelector("h1")?.textContent).toBe("Choose a menu");
+    expect(container.querySelector("h1")?.textContent).toBe(
+      "Choose a menu and options",
+    );
     expect(
       container.querySelector('img[alt*="six save slots"]') as HTMLImageElement,
     ).not.toBeNull();
@@ -64,6 +86,11 @@ describe("App workflow", () => {
       container.querySelector('[aria-label="Menu design"]'),
     ).not.toBeNull();
 
+    expect(
+      container.querySelector<HTMLDetailsElement>(".menu-settings details")
+        ?.open,
+    ).toBe(false);
+    card("Advanced");
     const splash = checkbox("Startup logo");
     expect(splash.checked).toBe(true);
     act(() => click(splash));
@@ -71,12 +98,14 @@ describe("App workflow", () => {
 
     act(() => click(button("Next")));
     act(() => click(button("Back")));
+    card("Advanced");
     const restored = checkbox("Startup logo");
     expect(restored.checked).toBe(false);
   });
 
   it("keeps advanced emulator access off unless the author opts in", async () => {
     await openMenu();
+    card("Advanced");
     const access = checkbox("Advanced emulator access");
     expect(access.checked).toBe(false);
     act(() => click(access));
@@ -84,52 +113,46 @@ describe("App workflow", () => {
 
     act(() => click(button("Next")));
     act(() => click(button("Back")));
+    card("Advanced");
     const restored = checkbox("Advanced emulator access");
     expect(restored.checked).toBe(true);
   });
 
   it("makes every controller player 1 unless the author turns it off", async () => {
     await openMenu();
+    card("Advanced");
     const every = checkbox("Every controller is player 1");
     expect(every.checked).toBe(true);
-    expect(
-      every.closest("details")?.querySelector("summary")?.textContent?.trim(),
-    ).toBe("Advanced");
+    expect(every.closest(".advanced-page")).not.toBeNull();
     act(() => click(every));
     expect(every.checked).toBe(false);
 
     act(() => click(button("Next")));
     act(() => click(button("Back")));
+    card("Advanced");
     expect(checkbox("Every controller is player 1").checked).toBe(false);
   });
 
   it("gives picture filters their own section and one way to say selected", async () => {
     await openMenu();
+    card("Visual enhancements");
     const text = (element: Element | null | undefined) =>
       (element?.textContent || "").replace(/\s+/g, " ").trim();
     const filters = [...container.querySelectorAll("details")].find((details) =>
       details.querySelector(".shader-grid"),
     );
-    const controls = container.querySelector("details.author-controls");
-    const advanced = [...container.querySelectorAll("details")].find(
-      (details) => text(details.querySelector("summary")) === "Advanced",
-    );
+    const advanced = container.querySelector(".video-options");
     // The title is the count, so a selected card has no Bundle tick that
     // repeats it.
     expect(text(filters?.querySelector("summary"))).toBe(
-      "Picture filters (shaders) · none selected",
+      "Picture filters None selected",
     );
     expect(filters?.querySelector("input[type='checkbox']")).toBeNull();
     expect(text(filters)).not.toMatch(/\bBundle\b/);
     expect(text(filters?.querySelector(".shader-grid .shader-add"))).toContain(
       "Add your own",
     );
-    expect(
-      controls &&
-        filters &&
-        controls.compareDocumentPosition(filters) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    expect(filters?.closest(".visual-options")).not.toBeNull();
     expect(advanced?.querySelector(".shader-grid")).toBeNull();
 
     const scanlines = [
@@ -140,19 +163,20 @@ describe("App workflow", () => {
     }
     act(() => click(scanlines));
     expect(text(filters?.querySelector("summary"))).toBe(
-      "Picture filters (shaders) · 1 selected",
+      "Picture filters 1 selected",
     );
     expect(scanlines.classList.contains("chosen")).toBe(true);
     expect(scanlines.querySelector("input")).toBeNull();
     act(() => click(scanlines));
     expect(text(filters?.querySelector("summary"))).toBe(
-      "Picture filters (shaders) · none selected",
+      "Picture filters None selected",
     );
     expect(filters?.querySelector('[aria-label="Starts on"]')).toBeNull();
   });
 
   it("adds the filters we recommend for the console to the ones the author chose", async () => {
     await openMenu();
+    card("Visual enhancements");
     await waitForText("Add recommended");
     const recommended = recommendedFiltersWithCli("megadrive");
     expect(recommended.length).toBeGreaterThan(0);
@@ -171,6 +195,32 @@ describe("App workflow", () => {
     expect(add.disabled).toBe(true);
   });
 
+  it.each([
+    ["ps2", "disc.iso"],
+    ["gamecube", "disc.iso"],
+    ["dreamcast", "disc.cue"],
+  ])(
+    "offers TV and sharp pixel options together on %s",
+    async (system, file) => {
+      await openDetails(file);
+      await chooseConsole(system);
+      act(() => click(button("Next")));
+      card("Visual enhancements");
+      await waitForText("Add recommended");
+      act(() => click(button("Add recommended", pictureFilters().section)));
+      expect(pictureFilters().chosen).toEqual(
+        presetNames([
+          "rominabox-crt",
+          "sharp-bilinear-simple",
+          "crt-easymode",
+          "crt-guest-advanced",
+          "crt-royale",
+        ]),
+      );
+      expect(pictureFilters().initial).toBe("");
+    },
+  );
+
   it("recommends the PAL filters for a game only for PAL countries", async () => {
     inspectHandlers.inspect = async () => ({
       title: "Sonic the Hedgehog",
@@ -181,6 +231,7 @@ describe("App workflow", () => {
       catalogName: "Sonic the Hedgehog (Europe)",
     });
     await openMenu();
+    card("Visual enhancements");
     await waitForText("Add recommended");
     act(() => click(button("Add recommended", pictureFilters().section)));
     const pal = recommendedFiltersWithCli(
@@ -203,7 +254,9 @@ describe("App workflow", () => {
 
     // We offer every declared design, not a subset.
     const offered = [...picker.options].map((option) => option.value).sort();
-    expect(offered).toEqual(designs.designs.map((d) => d.id).sort());
+    expect(offered).toEqual(
+      [...designs.designs.map((d) => d.id), "none"].sort(),
+    );
 
     // This is meaningful only with a second design. With one design, an
     // assertion that the selector shows it proves nothing, because the
@@ -259,6 +312,7 @@ describe("App workflow", () => {
 
   it("puts background play and autosave next to the startup logo", async () => {
     await openMenu();
+    card("Advanced");
     const logo = checkbox("Startup logo");
     const playing = checkbox("Keep playing in the background");
     const saving = checkbox("Autosave on quit");
@@ -267,8 +321,8 @@ describe("App workflow", () => {
     expect(saving.checked).toBe(true);
     expect(playing.closest("details")).toBeNull();
     expect(saving.closest("details")).toBeNull();
-    expect(logo.closest(".menu-settings")).toBe(
-      playing.closest(".menu-settings"),
+    expect(logo.closest(".play-options")).toBe(
+      playing.closest(".play-options"),
     );
     for (const [label, says] of [
       ["About keep playing in the background", "keep running"],
@@ -291,34 +345,46 @@ describe("App workflow", () => {
     act(() => click(saving));
     act(() => click(button("Next")));
     act(() => click(button("Back")));
+    card("Advanced");
     expect(checkbox("Keep playing in the background").checked).toBe(true);
     expect(checkbox("Autosave on quit").checked).toBe(false);
 
-    act(() => click(checkbox("Include game menu")));
+    backToCards();
+    menuDesign("none");
     expect(container.textContent).toContain("No in-game menu");
+    card("Advanced");
     expect(checkbox("Keep playing in the background").checked).toBe(true);
     expect(checkbox("Autosave on quit").checked).toBe(false);
     expect(checkbox("Startup logo").closest(".play-options")).not.toBeNull();
   });
 
-  it("keeps achievements as a main option and requires the game menu", async () => {
+  it("keeps achievements with advanced options and requires the game menu", async () => {
     await openMenu();
+    card("Advanced");
     const achievements = checkbox("Achievements");
     expect(achievements.checked).toBe(true);
     expect(achievements.disabled).toBe(false);
     expect(achievements.closest("details")).toBeNull();
-    expect(achievements.closest(".menu-settings")).toBe(
-      checkbox("Startup logo").closest(".menu-settings"),
+    expect(achievements.closest(".play-options")).toBe(
+      checkbox("Startup logo").closest(".play-options"),
     );
 
-    act(() => click(checkbox("Include game menu")));
+    backToCards();
+    menuDesign("none");
+    card("Advanced");
     expect(checkbox("Achievements").checked).toBe(false);
     expect(checkbox("Achievements").disabled).toBe(true);
-    act(() => click(checkbox("Include game menu")));
+    backToCards();
+    menuDesign(designs.designs[0].id);
+    card("Advanced");
     expect(checkbox("Achievements").checked).toBe(true);
     act(() => click(checkbox("Achievements")));
-    act(() => click(checkbox("Include game menu")));
-    act(() => click(checkbox("Include game menu")));
+    backToCards();
+    menuDesign("none");
+    card("Advanced");
+    backToCards();
+    menuDesign(designs.designs[0].id);
+    card("Advanced");
     expect(checkbox("Achievements").checked).toBe(false);
   });
 
@@ -336,11 +402,14 @@ describe("App workflow", () => {
     await openDetails("disc.cue");
     await chooseConsole("dreamcast");
     act(() => click(button("Next")));
+    card("Controls");
     expect(chips("Quick save")).toEqual(["F2", "L2"]);
     expect(chips("Quick load")).toEqual(["F4", "R2"]);
     act(() => click(button("Back")));
+    act(() => click(button("Back")));
     await chooseConsole("ps1");
     act(() => click(button("Next")));
+    card("Controls");
     expect(chips("Quick save")).toEqual(["F2"]);
     expect(chips("Quick load")).toEqual(["F4"]);
   });

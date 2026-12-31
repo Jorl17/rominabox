@@ -316,5 +316,7 @@ export async function openDetails(name = "upload.gen"): Promise<void> {
 export async function openMenu(): Promise<void> {
   await openDetails();
   act(() => click(button("Next")));
-  expect(container.querySelector("h1")?.textContent).toBe("Choose a menu");
+  expect(container.querySelector("h1")?.textContent).toBe(
+    "Choose a menu and options",
+  );
 }

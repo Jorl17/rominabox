@@ -1,6 +1,6 @@
 [package]
 name = "rominabox-engine"
-version = "0.6.0"
+version = "0.7.0"
 description = "ROM-in-a-Box's authoring engine, shared by the builder and its command line"
 homepage = "https://www.rominabox.app"
 repository = "https://github.com/Jorl17/rominabox"
@@ -11,6 +11,8 @@ legacy-shoulder-hotkeys = []
 
 [dependencies]
 astc2dds = { git = "https://github.com/Jorl17/astc2dds", rev = "d2ad3d61d4fca4d712045ad703b9f747aedafcdd" }
+bcdec_rs = "0.2.1"
+intel_tex_2 = "0.5"
 chd = "0.3"
 crc32fast = "1.5"
 datary = "0.3"
@@ -40,6 +42,8 @@ icns = { version = "0.4", default-features = false, features = ["pngio"] }
 editpe = { version = "0.2.4", default-features = false, features = ["std"] }
 # For packing a Windows game into one program (packaging/windows_pack.rs). MIT.
 ruzstd = "0.8"
+sevenz-rust2 = { version = "0.30.0", default-features = false, features = ["deflate", "ppmd"] }
+tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 # For the installer steps we run in the builder (src/installation.rs): the
@@ -66,6 +70,7 @@ cc = "1.2"
 tauri-winres = "0.3"
 
 [dev-dependencies]
+sevenz-rust2 = { version = "0.30.0", default-features = false, features = ["compress"] }
 tar = { version = "0.4", default-features = false }
 libc = "0.2.189"
 rominabox-scratch = { path = "../rominabox-scratch" }

@@ -229,6 +229,7 @@ pub enum ScreenRole {
     Options,
     Controls,
     Shaders,
+    Quality,
     Achievements,
     Discs,
     Accounts,
@@ -242,11 +243,12 @@ pub enum ScreenRole {
 }
 
 impl ScreenRole {
-    pub const ALL: [ScreenRole; 11] = [
+    pub const ALL: [ScreenRole; 12] = [
         ScreenRole::Pause,
         ScreenRole::Options,
         ScreenRole::Controls,
         ScreenRole::Shaders,
+        ScreenRole::Quality,
         ScreenRole::Achievements,
         ScreenRole::Discs,
         ScreenRole::Accounts,

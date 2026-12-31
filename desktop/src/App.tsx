@@ -17,18 +17,25 @@ import {
   CoreFetchNotice,
   type CoreNotice,
 } from "./CoreFetchNotice";
+import { MenuPreview } from "./MenuPreview";
 import designs from "../designs.json";
 import { builderDefaults as declared } from "./defaults";
 import { emptyControls, type Controls } from "./controls";
 import { hotkeysForConsole } from "./hotkeys";
 import { ControlsSection } from "./ControlsSection";
-import { Help, Checkbox } from "./Help";
+import { Help } from "./Help";
 import { MenuSoundPreview } from "./MenuSoundPreview";
 import { askFirst, Asking, CreateAppDialog } from "./CreateAppDialog";
 import { ErrorNotice } from "./ErrorNotice";
 import { AppHeader } from "./AppHeader";
 import { AddGameFiles, GameFilesList } from "./GameFilesList";
-import { StartupOptions } from "./StartupOptions";
+import {
+  MenuCards,
+  MenuPanel,
+  VisualOptions,
+  type MenuPage,
+} from "./MenuCards";
+import { SettingsImport } from "./SettingsImport";
 import { VideoOptions } from "./VideoOptions";
 import { MoreBelow } from "./MoreBelow";
 import { filesThatTravel } from "./travelingFiles";
@@ -36,6 +43,7 @@ import { ExportChoices, type Platform } from "./ExportChoices";
 import { FirmwarePicker, FirmwareStatus } from "./FirmwarePicker";
 import { BackgroundPicker } from "./BackgroundPicker";
 import { OpeningStep } from "./OpeningStep";
+import { EditionPatches } from "./EditionPatches";
 import { TexturePack } from "./TexturePack";
 import { baseName } from "./shaderFiles";
 import { AdvancedOptions } from "./AdvancedOptions";
@@ -50,7 +58,7 @@ import {
 } from "./ExportDetails";
 import "./style.css";
 
-const steps = ["Game", "Details", "Menu", "Export"];
+const steps = ["Game", "Details", "Menu and options", "Export"];
 
 type Selection = {
   path: string;
@@ -84,12 +92,29 @@ export type Draft = typeof defaults;
 export function App() {
   const [gameData, setGameData] = useState(false);
   const [step, setStep] = useState(0);
+  const [menuPage, setMenuPage] = useState<MenuPage | null>(null);
+  function visitMenu(page: MenuPage | null) {
+    setMenuPage(page);
+    if (stepArea.current) stepArea.current.scrollTop = 0;
+  }
+  useEffect(() => {
+    setMenuPage(null);
+  }, [step]);
+  useEffect(() => {
+    if (step === 2) {
+      if (menuPage)
+        stepArea.current
+          ?.querySelector<HTMLButtonElement>(".panel-back")
+          ?.focus();
+      else heading.current?.focus();
+    }
+  }, [menuPage, step]);
   const [host, setHost] = useState<bridge.ExportTarget | null>(null);
   const [platform, setPlatform] = useState<Platform | null>(null);
   const exportTarget = platform === "both" ? host : (platform ?? host);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [pendingBios, setPendingBios] = useState<string[]>([]);
-  const [pendingPack, setPendingPack] = useState<string | null>(null);
+  const [pendingPack, setPendingPack] = useState<string[]>([]);
   const [info, setInfo] = useState<bridge.GameInfo | null>(null);
   const [traveling, setTraveling] = useState<string[]>([]);
   const [draft, setDraft] = useState<Draft>(defaults);
@@ -249,25 +274,24 @@ export function App() {
   }
   // Wait for the entry disc before checking a pack dropped with a patch.
   useEffect(() => {
-    if (!pendingPack || busy || step !== 1 || !info || !options.request) return;
-    setPendingPack(null);
+    if (!pendingPack.length || busy || step !== 1 || !info || !options.request)
+      return;
+    setPendingPack([]);
     void options.add(pendingPack);
   }, [pendingPack, busy, step, info, options.request]);
 
   function addBios(paths: string[]) {
     setFirmware((current) => [...new Set([...current, ...paths])]);
   }
+  function queueExtras(drop: bridge.Dropped) {
+    const files = bridge.extras(drop);
+    if (files.length)
+      setPendingPack((prev) => [...new Set([...prev, ...files])]);
+  }
   async function chooseFiles(paths: string[]) {
-    const {
-      rom,
-      added,
-      texturePack,
-      firmware: bios,
-    } = await bridge.splitDrop(paths);
-    if (texturePack) {
-      setError("");
-      setPendingPack(texturePack);
-    }
+    const drop = await bridge.splitDrop(paths);
+    const { rom, added, firmware: bios } = drop;
+    queueExtras(drop);
     const selected = [...new Set([...pendingBios, ...bios])];
     if (rom) choose({ path: rom, name: baseName(rom), added }, selected);
     else if (info) {
@@ -509,7 +533,7 @@ export function App() {
       // In open_project we reject a design or palette that this build lacks.
       const loaded = await bridge.openProject(path);
       const settings = loaded.settings;
-      setPendingPack(null);
+      setPendingPack([]);
       setPendingBios([]);
       generation.current++;
       imageGeneration.current.icon++;
@@ -602,27 +626,39 @@ export function App() {
   }
   nativeDropHandler.current = (paths, pos) => {
     const under = document.elementFromPoint(pos.x, pos.y);
-    // The Installed games section covers the steps and takes no files.
-    if ((busy && busy !== "inspect") || under?.closest(".game-data")) return;
+    // The editor in Installed games owns its drops, including on the dialog backdrop.
+    if (
+      (busy && busy !== "inspect") ||
+      document.querySelector(".installed-settings") ||
+      under?.closest(".game-data")
+    )
+      return;
     const target = under?.closest("[data-drop]")?.getAttribute("data-drop");
     if (step === 0) {
       void chooseFiles(paths).catch(fail);
       return;
     }
-    if (paths.length !== 1) {
+    if (
+      target === "texture" ||
+      target === "patches" ||
+      (step === 2 && paths.every(bridge.isPatchFile))
+    )
+      return void options.add(paths);
+    if (step !== 1 && paths.length !== 1) {
       setError("Drop one file at a time.");
       return;
     }
-    if (target === "texture") void options.add(paths[0]);
-    else if (step === 1 && (info || busy === "inspect")) {
+    if (step === 1 && (info || busy === "inspect")) {
       const request = generation.current;
       bridge
         .splitDrop(paths)
-        .then(({ texturePack, firmware: bios }) => {
+        .then((drop) => {
           if (request !== generation.current) return;
-          if (bios.length) addBios(bios);
-          else if (texturePack) setPendingPack(texturePack);
-          else if (target === "icon") return loadPicture(target, paths[0]);
+          if (drop.firmware.length) addBios(drop.firmware);
+          queueExtras(drop);
+          if (!drop.rom) return;
+          if (target === "icon" && paths.length === 1)
+            return loadPicture(target, paths[0]);
           else fail("To include this file with the game, choose Add files…");
         })
         .catch(fail);
@@ -698,13 +734,6 @@ export function App() {
     errorAfterStep.current = null;
     setError(message);
   });
-  // A disclosure on the Menu step opens below the fold, because the preview
-  // above it is 445 points tall and the content area of the step scrolls.
-  // When someone opens one, we scroll it into view.
-  //
-  // We use one listener for all five disclosures, because `toggle` does not
-  // bubble but can be captured.
-  //
   // We scroll only when the opened content does not fit, and then put the
   // summary at the top so the content has the whole area under it. If we
   // scrolled as little as possible, a tall section would show only its first
@@ -862,7 +891,9 @@ export function App() {
                 className={`step ${step === i ? "current" : ""} ${step > i ? "done" : ""}`}
                 aria-current={step === i ? "step" : undefined}
                 disabled={!!busy || !stepAvailable(i)}
-                onClick={() => goToStep(i)}
+                onClick={() =>
+                  i === 2 && step === 2 ? visitMenu(null) : goToStep(i)
+                }
               >
                 <span className="step-number">
                   {step > i ? (
@@ -895,7 +926,9 @@ export function App() {
                   setPendingBios(pendingBios.filter((file) => file !== path))
                 }
                 pendingPack={pendingPack}
-                removePack={() => setPendingPack(null)}
+                removePack={(file) =>
+                  setPendingPack((prev) => prev.filter((p) => p !== file))
+                }
                 busy={busy}
                 dragging={dragging}
                 setDragging={setDragging}
@@ -930,11 +963,11 @@ export function App() {
                     {online ? "Finding your game…" : "Reading your game…"}
                   </h2>
                   <progress aria-label="Game identification" />
-                  {pendingPack && (
-                    <p className="waiting-pack">
-                      HD texture pack · {baseName(pendingPack)}
+                  {pendingPack.map((p) => (
+                    <p key={p} className="waiting-pack">
+                      {baseName(p)}
                     </p>
-                  )}
+                  ))}
                   <button
                     className="text-button"
                     onClick={() => {
@@ -1046,6 +1079,9 @@ export function App() {
                     />
                   )}
                   <TexturePack options={options} />
+                  {!!options.value.patchFiles?.length && (
+                    <EditionPatches options={options} />
+                  )}
                   <details className="advanced">
                     <summary>
                       <ChevronRight size={16} />
@@ -1082,160 +1118,115 @@ export function App() {
               )}
             </>
           ) : step === 2 ? (
-            <>
-              <div className="heading-row">
-                <h1 ref={heading} tabIndex={-1}>
-                  Choose a menu
-                </h1>
-                <Checkbox
-                  label="Include game menu"
-                  checked={draft.showMenu}
-                  onChange={(value) => update("showMenu", value)}
-                  help="Open the menu during gameplay to save, load, continue or quit."
-                />
-              </div>
-              {draft.showMenu ? (
-                <div className="menu-workspace">
-                  <div className="menu-preview">
-                    <div className="preview-label">
-                      <label className="design-select">
-                        Menu design{" "}
-                        <select
-                          aria-label="Menu design"
-                          value={design}
-                          onChange={(e) => setDesign(e.target.value)}
-                        >
-                          {designs.designs.map((design) => (
-                            <option value={design.id} key={design.id}>
-                              {design.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <div
-                        className="palette-picker"
-                        role="group"
-                        aria-label="Colour palette"
-                      >
-                        {designs.palettes.map((p) => (
-                          <button
-                            key={p.id}
-                            type="button"
-                            aria-pressed={palette === p.id}
-                            className={palette === p.id ? "active" : ""}
-                            onClick={() => setPalette(p.id)}
-                          >
-                            <span
-                              className="palette-swatch"
-                              style={{
-                                background: p.screen,
-                                borderColor: p.surface,
-                              }}
-                            />
-                            <span>{p.name}</span>
-                          </button>
-                        ))}
-                      </div>
-                      <span
-                        className="preview-status"
-                        role="status"
-                        aria-label={
-                          previewBusy ? "Updating preview" : undefined
-                        }
-                      >
-                        {previewBusy && (
-                          <LoaderCircle size={16} className="spin" />
-                        )}
-                      </span>
-                    </div>
-                    <div className="menu-frame">
-                      {preview && (
-                        <img
-                          src={preview}
-                          alt="Game menu with six save slots, Continue, Save, Load and Quit"
-                          onError={() => setPreview("")}
-                        />
-                      )}
-                    </div>
-                    {previewError && <p className="error">{previewError}</p>}
-                  </div>
-                  <div className="menu-settings">
-                    <StartupOptions draft={draft} update={update} startAtMenu />
-                    <details className="advanced">
-                      <summary>
-                        <ChevronRight size={16} />
-                        Customize
-                      </summary>
-                      <div className="labeled-choice">
-                        <label htmlFor="menu-sounds">Menu sounds</label>
-                        <select
-                          id="menu-sounds"
-                          value={menuSounds}
-                          onChange={(e) => setMenuSounds(e.target.value)}
-                        >
-                          {designs.soundPacks.map((pack) => (
-                            <option value={pack.id} key={pack.id}>
-                              {pack.name}
-                            </option>
-                          ))}
-                        </select>
-                        <MenuSoundPreview pack={menuSounds} />
-                      </div>
-
-                      <BackgroundPicker
-                        chosen={!!background}
-                        onChoose={() => choosePicture("background")}
-                        onDrop={(e) => imageDrop(e, "background")}
-                        onRemove={() => {
-                          imageGeneration.current.background++;
-                          setBackground(null);
-                        }}
-                        tint={draft.tintBackground}
-                        onTint={(value) => update("tintBackground", value)}
-                      />
-                    </details>
-                  </div>
-                </div>
-              ) : (
-                <div className="menu-off">
-                  <IconArt />
-                  <p>No in-game menu.</p>
-                </div>
-              )}
-              {!draft.showMenu && (
-                <div className="play-options">
-                  <StartupOptions
-                    draft={draft}
-                    update={update}
-                    startAtMenu={false}
-                  />
-                </div>
-              )}
-
-              <ControlsSection
-                settings={draft}
-                shaders={shaders}
-                update={update}
-                controls={controls}
-                onControls={setControls}
-                busy={!!busy}
-              />
-              <VideoOptions draft={draft} update={update}>
-                <PictureFilters
-                  shaders={shaders}
-                  onChange={setShaders}
-                  system={draft.system}
-                  catalogName={info?.catalogName}
-                  onError={fail}
-                  clearError={() => setError("")}
-                />
-              </VideoOptions>
-              <AdvancedOptions
-                settings={draft}
-                update={update}
+            menuPage ? (
+              <MenuPanel
+                page={menuPage}
                 options={options}
-              />
-            </>
+                back={() => visitMenu(null)}
+              >
+                {menuPage === "controls" ? (
+                  <ControlsSection
+                    settings={draft}
+                    shaders={shaders}
+                    update={update}
+                    controls={controls}
+                    onControls={setControls}
+                    busy={!!busy}
+                  />
+                ) : menuPage === "visual" ? (
+                  <VisualOptions options={options}>
+                    {draft.showMenu && (
+                      <>
+                        {draft.video && (
+                          <PictureFilters
+                            shaders={shaders}
+                            onChange={setShaders}
+                            system={draft.system}
+                            catalogName={info?.catalogName}
+                            onError={fail}
+                            clearError={() => setError("")}
+                          />
+                        )}
+                        <VideoOptions draft={draft} update={update} />
+                      </>
+                    )}
+                  </VisualOptions>
+                ) : (
+                  <AdvancedOptions
+                    settings={draft}
+                    options={options}
+                    update={update}
+                  />
+                )}
+              </MenuPanel>
+            ) : (
+              <>
+                <div className="heading-row">
+                  <h1 ref={heading} tabIndex={-1}>
+                    Choose a menu and options
+                  </h1>
+                </div>
+                <div className="menu-workspace">
+                  <MenuPreview
+                    design={draft.showMenu ? design : "none"}
+                    choose={(theme) => {
+                      update("showMenu", theme !== "none");
+                      if (theme !== "none") setDesign(theme);
+                    }}
+                    palette={palette}
+                    setPalette={setPalette}
+                    preview={preview}
+                    previewBusy={previewBusy}
+                    previewError={previewError}
+                    clearPreview={() => setPreview("")}
+                  />
+                  <div className="menu-settings">
+                    {draft.showMenu && (
+                      <details className="advanced">
+                        <summary>
+                          <ChevronRight size={16} />
+                          Customize menu
+                        </summary>
+                        <div className="labeled-choice">
+                          <label htmlFor="menu-sounds">Menu sounds</label>
+                          <select
+                            id="menu-sounds"
+                            value={menuSounds}
+                            onChange={(e) => setMenuSounds(e.target.value)}
+                          >
+                            {designs.soundPacks.map((pack) => (
+                              <option value={pack.id} key={pack.id}>
+                                {pack.name}
+                              </option>
+                            ))}
+                          </select>
+                          <MenuSoundPreview pack={menuSounds} />
+                        </div>
+
+                        <BackgroundPicker
+                          chosen={!!background}
+                          onChoose={() => choosePicture("background")}
+                          onDrop={(e) => imageDrop(e, "background")}
+                          onRemove={() => {
+                            imageGeneration.current.background++;
+                            setBackground(null);
+                          }}
+                          tint={draft.tintBackground}
+                          onTint={(value) => update("tintBackground", value)}
+                        />
+                      </details>
+                    )}
+                    <SettingsImport options={options} />
+                  </div>
+                </div>
+
+                <MenuCards
+                  showMenu={draft.showMenu}
+                  options={options}
+                  visit={visitMenu}
+                />
+              </>
+            )
           ) : (
             <>
               <h1 ref={heading} tabIndex={-1}>
@@ -1288,7 +1279,9 @@ export function App() {
               <button
                 className="back"
                 disabled={!!busy}
-                onClick={() => setStep(step - 1)}
+                onClick={() =>
+                  step === 2 && menuPage ? visitMenu(null) : setStep(step - 1)
+                }
               >
                 <ArrowLeft size={18} />
                 Back

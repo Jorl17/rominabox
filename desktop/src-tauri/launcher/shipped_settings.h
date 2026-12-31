@@ -27,4 +27,14 @@ int rominabox_apply_shipped_settings(
     char *failed,
     size_t failed_cap);
 
+/* Reapply player choices after fresh copies of the packaged INIs arrive. */
+int rominabox_apply_player_ini(const char *data);
+
+/* Arm after preflight. The player removes the marker when ready. An
+ * interrupted launch can be retried once with the package's Original preset
+ * if the player's choices still match that attempt. */
+void quality_starting(const char *resources, const char *data);
+void quality_finished(const char *data);
+int quality_retry(const char *resources, const char *data, int (*ask)(void));
+
 #endif

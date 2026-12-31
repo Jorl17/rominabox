@@ -12,10 +12,6 @@ body.game-data-open .app-shell > main {
   overflow-y: auto;
   padding: 34px 6px 22px;
 }
-.game-data-title > .icon-button-anchor .icon-button {
-  width: 30px;
-  height: 30px;
-}
 .game-data-title,
 .game-data h1 {
   display: flex;
@@ -190,6 +186,21 @@ body.game-data-open .app-shell > main {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+.installed-settings {
+  max-width: 860px;
+}
+.installed-settings fieldset {
+  margin: 20px 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.installed-settings .game-data-actions {
+  justify-content: flex-end;
+}
+.installed-settings .game-data-actions .text-button {
+  margin-right: auto;
 }
 
 .game-update.pop-up {

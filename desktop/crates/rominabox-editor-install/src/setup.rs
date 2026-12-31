@@ -1,6 +1,10 @@
 /// Arguments for the builder's NSIS setup.
-pub fn arguments(_update: bool) -> &'static [&'static str] {
-    &["/P", "/UPDATE"]
+pub fn arguments(update: bool) -> &'static [&'static str] {
+    if update {
+        &["/P", "/UPDATE"]
+    } else {
+        &["/P"]
+    }
 }
 
 #[test]

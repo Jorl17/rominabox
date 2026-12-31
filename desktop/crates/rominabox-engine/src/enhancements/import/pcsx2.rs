@@ -21,7 +21,7 @@ const FILTER: Format = Map(&[
     ("3", "bilinear_forced_sprite"),
 ]);
 
-fn control(setting: Setting) -> Option<(&'static str, Format)> {
+pub(super) fn control(setting: Setting) -> Option<(&'static str, Format)> {
     use Setting::*;
     Some(match setting {
         Renderer => (
@@ -407,6 +407,16 @@ const INI: &[(&str, &str, Format)] = &[
     ),
 ];
 
+// Controls declare their own group. Extra GS settings affect the picture,
+// while the CPU and game-fix sections belong with compatibility.
+fn group(key: &str) -> super::Group {
+    if key.starts_with("EmuCore/GS/") {
+        super::Group::Picture
+    } else {
+        super::Group::Compatibility
+    }
+}
+
 pub(super) fn rules(profile: &Profile) -> Vec<Rule<'_>> {
     let mut rules: Vec<_> = profile
         .controls
@@ -418,6 +428,7 @@ pub(super) fn rules(profile: &Profile) -> Vec<Rule<'_>> {
         .collect();
     for &(key, label, name, format) in OPTIONS {
         rules.push(Rule {
+            group: group(key),
             key,
             label,
             binding: Binding::Option(name),
@@ -428,6 +439,7 @@ pub(super) fn rules(profile: &Profile) -> Vec<Rule<'_>> {
     for &(key, label, format) in INI {
         let (section, name) = key.rsplit_once('/').unwrap();
         rules.push(Rule {
+            group: group(key),
             key,
             label,
             binding: Binding::Ini(section, name),

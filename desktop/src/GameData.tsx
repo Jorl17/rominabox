@@ -1,12 +1,14 @@
 import {
-  ArrowLeft,
   CloudDownload,
   Cpu,
   LoaderCircle,
   Play,
   RotateCcw,
+  Settings,
   Trash2,
 } from "lucide-react";
+import { InstalledSettings } from "./InstalledSettings";
+import { BackHeading } from "./BackHeading";
 import { ActionMenu } from "./ActionMenu";
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as bridge from "./bridge";
@@ -69,6 +71,7 @@ function appState(game: bridge.InstalledGame): string {
  * a person exports them to one zip, imports a backup and removes the data of
  * a game whose app is gone. */
 export function GameData({ onBack }: { onBack: () => void }) {
+  const [editing, setEditing] = useState<bridge.InstalledGame | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const [games, setGames] = useState<bridge.InstalledGame[] | null>(null);
   const [icons, setIcons] = useState<Record<string, string>>({});
@@ -231,27 +234,21 @@ export function GameData({ onBack }: { onBack: () => void }) {
       }
     });
   }
+  if (editing)
+    return <InstalledSettings game={editing} back={() => setEditing(null)} />;
   const everyChosen = listed.length > 0 && chosen.size === listed.length;
   return (
     <section className="game-data" aria-labelledby="game-data-title">
       <div className="heading-row">
-        <div className="game-data-title">
-          <IconButton
-            label="Back to builder"
-            tip="Back to builder"
-            onClick={onBack}
-          >
-            <ArrowLeft size={17} />
-          </IconButton>
-          <h1 id="game-data-title" ref={title} tabIndex={-1}>
+        <h1 id="game-data-title" ref={title} tabIndex={-1}>
+          <BackHeading label="Back to builder" onBack={onBack}>
             Installed games
-            <Help label="About installed games">
-              The games on this computer and their data (saves, states,
-              settings, etc.). To appear, a game has to have been started at
-              least once.
-            </Help>
-          </h1>
-        </div>
+          </BackHeading>
+          <Help label="About installed games">
+            The games on this computer and their data (saves, states, settings,
+            etc.). To appear, a game has to have been started at least once.
+          </Help>
+        </h1>
         <div className="game-data-actions">
           <button className="secondary" disabled={busy} onClick={importBackup}>
             Import
@@ -416,6 +413,20 @@ export function GameData({ onBack }: { onBack: () => void }) {
                         >
                           <Play size={18} />
                         </IconButton>
+                        {game.editable && (
+                          <IconButton
+                            label={`Edit settings for ${game.title}`}
+                            tip={
+                              game.running
+                                ? "Quit the game to change its settings."
+                                : "Edit game settings."
+                            }
+                            disabled={busy || game.running}
+                            onClick={() => setEditing(game)}
+                          >
+                            <Settings size={18} />
+                          </IconButton>
+                        )}
                         <IconButton
                           label={`Uninstall ${game.title}`}
                           tip={

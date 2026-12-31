@@ -183,6 +183,7 @@ impl Packager for MacosPackager {
 
     fn runtime_bytes(&self) -> Result<u64, ExportError> {
         Ok(tree_size(&self.runtime)?
+            + tree_size(&self.app.join("Contents/Helpers"))?
             + tree_size(&self.resources.join(core_file!(Macos)))?
             + tree_size(&self.frameworks)?
             + tree_size(&self.resources.join(app_file!(MenuAssets)))?

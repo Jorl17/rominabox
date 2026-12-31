@@ -166,18 +166,28 @@ static void dispatch(Prompt *p, MSG *message) {
     DispatchMessageW(message);
 }
 
-int content_ask(uint64_t bytes) {
+static int ask_card(Card card) {
     Prompt p = {0};
-    wchar_t text[512];
     MSG message;
     if (!rominabox_launch_tells_person())
         return IDCANCEL;
-    if (!open_prompt(&p, installation_card(bytes, text)))
+    if (!open_prompt(&p, card))
         return -1;
     while (!p.answer && GetMessageW(&message, NULL, 0, 0) > 0)
         dispatch(&p, &message);
     unpack_dialog_close(p.dialog);
     return p.answer ? p.answer : IDCANCEL;
+}
+
+int content_ask(uint64_t bytes) {
+    wchar_t text[512];
+    return ask_card(installation_card(bytes, text));
+}
+
+int quality_ask(void) {
+    return ask_card((Card){L"The game failed to start",
+                    L"Would you like to try again with the lowest graphics settings?",
+                    L"Retry", L"Cancel"}) == IDYES;
 }
 
 static Prompt progress;

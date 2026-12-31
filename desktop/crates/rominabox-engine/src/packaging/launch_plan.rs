@@ -95,7 +95,7 @@ pub const MANAGED_DATA_DIRECTORIES: &[&str] = &[
     "downloads",
     "thumbnails",
     "database",
-    "cheats",
+    shipped!(GameCodes).1,
     "overlays",
     "overlays/keyboards",
     "cores",
@@ -140,6 +140,8 @@ pub(super) fn isolated_runtime_config(request: &ExportRequest) -> Result<String,
     let all_users_control_menu = request.game.every_pad_is_player_one;
     let (data, resources) = (token!(DataDir), token!(ResourcesDir));
     let Drivers { audio, joypad, .. } = request.game.target.drivers();
+    let code_dir = shipped!(GameCodes).1;
+    let apply_codes = request.game.enhancements.patch_files.iter().any(|file| file.has_codes());
     let assets = if menu_sounds {
         format!("{resources}/assets")
     } else {
@@ -206,7 +208,8 @@ assets_directory = "{assets}"
 core_assets_directory = "{data}/downloads"
 thumbnails_directory = "{data}/thumbnails"
 content_database_path = "{data}/database"
-cheat_database_path = "{data}/cheats"
+cheat_database_path = "{data}/{code_dir}"
+apply_cheats_after_load = "{apply_codes}"
 overlay_directory = "{data}/overlays"
 osk_overlay_directory = "{data}/overlays/keyboards"
 libretro_directory = "{data}/cores"

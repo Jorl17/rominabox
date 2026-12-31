@@ -10,6 +10,8 @@ game patches. With --libraries we check every pinned dependency and notice.
 from __future__ import annotations
 
 import argparse
+import io
+import zipfile
 import os
 import subprocess
 from pathlib import Path
@@ -98,6 +100,13 @@ def main() -> None:
         parser.error("--libraries needs --source")
     if args.cache and len(args.target or []) != 1:
         parser.error("--cache needs exactly one --target")
+    # The patch ZIP is embedded among unrelated data in the compiled core.
+    data = {"TEST-12345_11223344": b"[Example]\npatch=1,EE,00000000,word,00000000"}
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        for stem, contents in data.items():
+            archive.writestr(stem + ".pnach", contents)
+    assert patch_groups.embedded(b"corePK\x05\x06" + bytes(32) + stream.getvalue() + b"tail") == patch_groups.render(data)
     os.environ["GIT_ALLOW_PROTOCOL"] = "file"
     with scratch.scratch("rominabox-pcee2-") as directory:
         folder = Path(directory)

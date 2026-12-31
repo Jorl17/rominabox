@@ -21,19 +21,27 @@ For the full list of features, see [rominabox.app](https://www.rominabox.app).
 
 ## Preparing a game
 
-On the **Menu** step, open **Advanced** to change how a game looks or plays. The choices depend on the console and the computers you want to play on. You can leave them alone.
+On **Menu and options**, choose a design or select **None** to leave out the game menu. Open **Visual enhancements** for picture filters and quality presets, **Controls** to change button assignments, or **Advanced** for startup and compatibility options. If the game needs a particular region, choose it under **Advanced → Compatibility → Region**. The choices depend on the console and the computers you want to play on. You can also go straight to **Next**.
 
-For better compatibility, drop a PS2 BIOS file along with your game. If you skip it, the builder downloads [OpenPS2BIOS](https://github.com/TamaribaEmu/OpenPS2BIOS) when you export. You can make games for Windows x64 and Macs with Apple silicon. To sharpen 3D graphics, try a higher **Internal Resolution** under **Game graphics**. Check **Patches for this edition** for other changes available for your copy of the game.
+For better compatibility, drop a PS2 BIOS file along with your game. If you skip it, the builder downloads [OpenPS2BIOS](https://github.com/TamaribaEmu/OpenPS2BIOS) when you export. You can make games for Windows x64 and Macs with Apple silicon. To sharpen 3D graphics, try **High** under **Visual enhancements**. Choose **Custom** to tune individual settings. If your edition includes **Widescreen 16:9** or **High-Res Mode**, the builder selects them by default.
 
-Drop an HD texture pack with the game, or choose one under **HD texture pack** on the **Details** step. For PCSX2 packs, use a folder or a ZIP without a password and keep the original PNG or DDS names. You can also drop an Android pack for ARMSX2 (`.tar.zst`). We convert it automatically on export. If both versions are available, use the PCSX2 pack for the best image quality.
+Drop patch files with your game or add them under **Advanced → Patches**. On supported consoles, you can select individual emulator codes from RetroArch `.cht` files. RetroArch memory edits are unsupported.
 
-For these consoles, drop the unpacked folder for your game. Keep the original filenames.
+For PlayStation 2, use PCSX2 `.pnach` files. **Use only my patch files** turns off the optional patches included with the emulator. This leaves automatic compatibility fixes unchanged.
+
+Drop one or more HD texture packs with the game, or add them under **HD texture packs** on **Details**. Choose folders, ZIP or 7z archives without passwords. Keep the original image names. If two packs replace the same image, the lower pack in the list wins. Use the arrows to change the order.
+
+For PlayStation 2, keep the original PNG or DDS names. You can also drop an Android pack for ARMSX2 (`.tar.zst`). We convert it automatically on export. If both versions are available, use the PCSX2 pack for the best image quality.
+
+If a pack uses BC7, choose **Convert for wider compatibility** to use BC3 in the exported game. Some fine detail may be lost. The original pack stays unchanged.
+
+For other consoles, choose a pack made for the game and emulator.
 
 - **Dreamcast** uses Flycast packs with PNG or JPEG images.
 - **Nintendo 64** uses Rice packs with PNG or BMP images. Choose the images instead of a texture cache.
 - **GameCube** uses Dolphin packs with PNG or DDS images. Choose the folder for your edition of the game.
 
-To use settings from PCSX2, open **Menu → Advanced → Game settings**. Choose **Use my PCSX2 settings** to combine global preferences with settings for this edition. You can also choose a file or paste settings. Review the changes before applying them. Imported settings take priority over your earlier choices. Remove the import to get those choices back.
+Choose **Copy settings from PCSX2** to combine global preferences with settings and patch files for this edition. To copy just the graphics, start in **Visual enhancements**. For compatibility settings alone, start in **Advanced**. You can also choose a portable installation, select a file or paste settings. Review the changes before applying them. Imported settings take priority. Remove them to restore your earlier choices.
 
 ### Moving a game
 
@@ -71,7 +79,7 @@ npm run dev
 
 Then open <http://127.0.0.1:1420/>.
 
-To build the builder, build the player into a folder given as an absolute path, then the runtime kit from that build, then the builder, from the repository root. On Windows, leave out `--target macos-universal`.
+To build the builder, build the player into a folder given as an absolute path, then the runtime kit from that build, then the builder, from the repository root. On Windows, leave out `--target macos-universal`. For a universal Mac kit, run `rustup target add aarch64-apple-darwin x86_64-apple-darwin` once to build the settings installer for both processors.
 
 ```sh
 cd desktop && npm ci && cd ..
@@ -90,7 +98,7 @@ Start with the Mac prerequisites above. From the repository root, set up the cro
 
 ```sh
 brew install cmake ninja pkgconf mingw-w64 llvm@21 lld@21 makensis
-rustup target add x86_64-pc-windows-msvc
+rustup target add x86_64-pc-windows-msvc x86_64-pc-windows-gnu
 npm --prefix desktop ci
 ```
 
@@ -131,7 +139,7 @@ A menu design is a folder of RmlUi markup and stylesheets in `integrations/desig
 
 You can look at a design without starting a game:
 
-- The Menu step of the builder shows a preview of the chosen design and palette.
+- The Menu and options step of the builder shows a preview of the chosen design and palette.
 - `rominabox-cli preview` draws a design's pause screen into a PNG, as described in [Checking a design](docs/design-authoring.md#checking-a-design).
 - `uv run python scripts/menu_states.py work/menu-states` draws every state of every design in every palette.
 

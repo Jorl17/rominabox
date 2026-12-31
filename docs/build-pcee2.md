@@ -93,9 +93,10 @@ These checks do not load a core or test gameplay.
 
 Windows x64 and Apple silicon builds come from the [PCEE2 fork](https://github.com/Jorl17/pcee2-libretro/releases). Its [desktop workflow](https://github.com/Jorl17/pcee2-libretro/actions/workflows/desktop.yml) builds both in parallel and publishes their sources, notices and checksums.
 
-Download the release assets to an empty `work/core-releases` folder. Copy the `pcee2` entry from its `patched-cores.json` into [the builder's pins](../desktop/patched-cores.json). Check both archives before committing the change.
+Download the release assets to an empty `work/core-releases` folder. Copy the `pcee2` entry from its `patched-cores.json` into [the builder's pins](../desktop/patched-cores.json). Regenerate the patch names from the two verified archives. The check fails if the cores disagree or the index is stale.
 
 ```sh
+uv run python scripts/pack_pcee2.py --refresh-index
 uv run python scripts/pack_pcee2.py --check
 ```
 

@@ -55,6 +55,8 @@ def main() -> int:
             failures.append(f"entries {sorted(written['platforms'])}")
         for key, entry in written["platforms"].items():
             name = update_manifest.package(key, VERSION)
+            if entry["size"] != (complete / name).stat().st_size or entry["settingsEditor"] != 1:
+                failures.append(f"{key}: settings editor download details")
             if entry["signature"] != signatures[key]:
                 failures.append(f"{key}: signature {entry['signature']!r}")
             if entry["url"] != f"https://github.com/{REPOSITORY}/releases/download/v{VERSION}/{name}":

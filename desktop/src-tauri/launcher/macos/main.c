@@ -21,6 +21,7 @@
 #include "../launch.h"
 #include "../launch_resources.h"
 #include "../portable_fs.h"
+#include "../shipped_settings.h"
 #include "../posix/log_output.h"
 #include "../../../../vendor/retroarch/rominabox_game_data.h"
 #include "../../../../vendor/retroarch/rominabox_launch.h"
@@ -107,6 +108,21 @@ static void restart_if_asked(void) {
 
 static char *forwarded_argv[LAUNCH_ARGUMENTS_CAP + 1];
 static int forwarded_argc;
+
+static char starting_data[LAUNCH_PATH_CAP];
+
+static void clean_exit(void) {
+    quality_finished(starting_data);
+}
+
+static int quality_ask(void) {
+    CFOptionFlags answer;
+    return CFUserNotificationDisplayAlert(0, kCFUserNotificationNoteAlertLevel, NULL, NULL, NULL,
+        CFSTR("The game failed to start"),
+        CFSTR("Would you like to try again with the lowest graphics settings?"),
+        CFSTR("Retry"), CFSTR("Cancel"), NULL, &answer) == 0 &&
+        answer == kCFUserNotificationDefaultResponse;
+}
 
 static void prepare(void) {
     char executable[LAUNCH_PATH_CAP];
@@ -219,6 +235,12 @@ static void prepare(void) {
         rominabox_launch_die("out of memory");
     for (index = 0; index < (size_t)launch.argument_count; index++)
         forwarded_argv[index + 1] = launch.arguments[index];
+    if (rominabox_launch_tells_person()) {
+        snprintf(starting_data, sizeof starting_data, "%s", launch.data_dir);
+        quality_retry(resources, starting_data, quality_ask);
+        quality_starting(resources, starting_data);
+        atexit(clean_exit);
+    }
     forwarded_argc = launch.argument_count + 1;
     forwarded_argv[forwarded_argc] = NULL;
     rominabox_publish_arguments(forwarded_argc, forwarded_argv);

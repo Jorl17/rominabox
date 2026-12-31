@@ -43,42 +43,32 @@ fn review_combines_global_preferences_with_this_edition_and_edits() {
     );
 }
 
+#[test]
+fn the_installed_editor_imports_this_edition_without_the_disc() {
+    let base = Scratch::dir("installed-edition");
+    fs::create_dir(base.join("gamesettings")).unwrap();
+    fs::write(base.join("gamesettings").join(GAME), "[EmuCore/GS]\nupscale_multiplier=4").unwrap();
+    let rom = base.join("original.iso");
+    fs::write(&rom, image()).unwrap();
+    let profile = crate::enhancements::for_game("ps2", crate::target::Target::MacosArm64).unwrap();
+    let file = profile.file_options("[EmuCore]\nEnableGameFixes = true\n", &rom);
+    let options = serde_json::to_value(profile.editor_options(&file)).unwrap();
+    fs::remove_file(rom).unwrap();
+    let request: crate::enhancements::import::Request =
+        serde_json::from_value(serde_json::json!({
+            "system":"ps2", "target":"macos",
+            "source": {"kind":"installation","folder":*base, "edition":options["edition"], "rom":""}
+        })).unwrap();
+    let result = serde_json::to_value(request.review().unwrap()).unwrap();
+    assert_eq!(result["origin"], "matched");
+    assert_eq!(result["imported"]["values"]["EmuCore/GS/upscale_multiplier"], "4");
+}
+
 const GAME: &str = "SCES-12345_464C450E.ini";
 
-fn entry(target: &mut [u8], name: &[u8], start: u32, length: u32, dir: bool) -> usize {
-    let count = (33 + name.len()).next_multiple_of(2);
-    target[0] = count as u8;
-    target[2..6].copy_from_slice(&start.to_le_bytes());
-    target[10..14].copy_from_slice(&length.to_le_bytes());
-    target[25] = if dir { 2 } else { 0 };
-    target[32] = name.len() as u8;
-    target[33..33 + name.len()].copy_from_slice(name);
-    count
-}
-
-// A decoy serial, a nested BOOT2 file and a short last sector. Its final
-// three bytes and the padding after the file must not affect the checksum.
-fn image() -> Vec<u8> {
-    let mut iso = vec![0; 28 * 2048];
-    iso[..11].copy_from_slice(b"SLUS_999.99");
-    iso[16 * 2048..16 * 2048 + 7].copy_from_slice(b"\x01CD001\x01");
-    entry(&mut iso[16 * 2048 + 156..], &[0], 20, 4096, true);
-    let cnf = b"BOOT2 = cdrom0:\\BIN\\sces_123.45;2\r\nVMODE=PAL\r\n";
-    entry(
-        &mut iso[20 * 2048..],
-        b"SYSTEM.CNF;1",
-        23,
-        cnf.len() as u32,
-        false,
-    );
-    entry(&mut iso[21 * 2048..], b"BIN", 22, 2048, true);
-    entry(&mut iso[22 * 2048..], b"SCES_123.45;1", 24, 2055, false);
-    iso[23 * 2048..23 * 2048 + cnf.len()].copy_from_slice(cnf);
-    iso[24 * 2048..24 * 2048 + 4].copy_from_slice(b"\x7fELF");
-    iso[25 * 2048] = 0x71;
-    iso[25 * 2048 + 4..26 * 2048].fill(0xff);
-    iso
-}
+#[path = "../../../tests/support/ps2_disc.rs"]
+mod ps2_disc;
+use ps2_disc::image;
 
 fn root() -> Scratch {
     let base = Scratch::dir("rominabox-pcsx2-files");
@@ -211,13 +201,7 @@ fn patch_choices_match_the_disc_revision_and_write_only_the_selection() {
     use serde_json::{from_value, json, to_value};
     let root = Scratch::dir("disc-patches");
     let rom = root.join("game.iso");
-    let mut disc = image();
-    for offset in [22 * 2048 + 33, 23 * 2048 + 20] {
-        let serial = &mut disc[offset..offset + 11];
-        assert!(serial.eq_ignore_ascii_case(b"SCES_123.45"));
-        serial.copy_from_slice(b"SCES_533.72");
-    }
-    disc[24 * 2048 + 4..24 * 2048 + 8].copy_from_slice(&(0x464C450Eu32 ^ 0xCA9AA903).to_le_bytes());
+    let disc = ps2_disc::edition(b"SCES_533.72", 0xCA9AA903);
     fs::write(&rom, &disc).unwrap();
     let query: Query =
         from_value(json!({"system":"ps2","rom":rom,"target":"windows","bothPlatforms":true}))

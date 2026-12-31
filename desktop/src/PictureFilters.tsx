@@ -146,15 +146,13 @@ export function PictureFilters({
     <details className="advanced picture-filters">
       <summary>
         <ChevronRight size={16} />
-        {count === 0
-          ? "Picture filters (shaders) · none selected"
-          : `Picture filters (shaders) · ${count} selected`}
+        Picture filters{" "}
+        <small>{count === 0 ? "None selected" : count + " selected"}</small>
       </summary>
       <div className="shader-choices">
         <div className="shader-intro">
           <p className="shader-lede">
-            Pick the shaders players can choose in the game. Click one to select
-            it.
+            Choose the filters players can use in the game.
           </p>
           {recommended.length > 0 && (
             <button

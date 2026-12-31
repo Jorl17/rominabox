@@ -11,6 +11,9 @@
 //! in the launcher on every launch. What a backup contains and every check of
 //! a zip are in `game_data`.
 
+mod settings;
+pub use settings::{EditorSession, GameSettings};
+
 use crate::game_data::{self, Check, Game};
 use crate::launch_contract::game_file;
 use crate::packaging::{
@@ -135,6 +138,7 @@ pub struct InstalledGame {
     /// identity to the same place, the data of the old identity names an app
     /// of the new one.
     pub app_present: bool,
+    pub editable: bool,
     /// Whether the game is running now.
     pub running: bool,
     /// The name we suggest for an export of its data alone.
@@ -224,7 +228,8 @@ impl Library {
         // Any program at that path, which we do not change data under.
         let running = !game.app.is_empty() && running(app);
         let file_name = game_data::file_name(&game);
-        Some(InstalledGame { game, icon, app_present, running, file_name, data })
+        let editable = app_present && self.editable_profile(&game.system).is_ok();
+        Some(InstalledGame { game, icon, app_present, editable, running, file_name, data })
     }
 
     /// Every game on this computer, by title.

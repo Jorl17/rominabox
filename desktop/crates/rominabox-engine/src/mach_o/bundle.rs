@@ -185,7 +185,11 @@ fn files_in(
                 "{relative} is a link, which an app made here does not carry"
             ));
         } else if kind.is_dir() {
-            if relative != "_CodeSignature" {
+            // The helper has its own signature covering its resources.
+            // Seal the bundle by its signed executable as one nested item.
+            if relative == "Helpers/Editor Install.app" {
+                found.push((relative, path.join("Contents/MacOS/EditorInstall")));
+            } else if relative != "_CodeSignature" {
                 files_in(contents, &path, found, cancelled)?;
             }
         } else {

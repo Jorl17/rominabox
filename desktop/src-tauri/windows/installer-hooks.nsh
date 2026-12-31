@@ -17,6 +17,7 @@
 !define RIB_CLI_FOLDER "$INSTDIR\bin"
 
 !macro NSIS_HOOK_POSTINSTALL
+  WriteRegStr HKCU "Software\ROM-in-a-Box" "SettingsEditor1" "$INSTDIR\${MAINBINARYNAME}.exe"
   ; Tauri installs every program the builder's package makes beside the
   ; builder; the command line goes into its folder.
   CreateDirectory "${RIB_CLI_FOLDER}"
@@ -36,6 +37,8 @@
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  DeleteRegValue HKCU "Software\ROM-in-a-Box" "SettingsEditor1"
+  DeleteRegKey /ifempty HKCU "Software\ROM-in-a-Box"
   Delete "${RIB_CLI_FOLDER}\rominabox-cli.exe"
   RMDir "${RIB_CLI_FOLDER}"
   ${If} $UpdateMode <> 1

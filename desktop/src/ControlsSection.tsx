@@ -1,5 +1,5 @@
 import type { Draft } from "./App";
-import { ChevronRight } from "lucide-react";
+
 import { ControlsEditor, type Controls } from "./controls";
 import { HotkeysEditor } from "./HotkeysEditor";
 import { hotkeyIds, type Hotkeys } from "./hotkeys";
@@ -52,11 +52,7 @@ export function ControlsSection({
 }) {
   const { system, hotkeys } = settings;
   return (
-    <details className="advanced author-controls">
-      <summary>
-        <ChevronRight size={16} />
-        Controls
-      </summary>
+    <div className="author-controls">
       <ControlsEditor
         system={system}
         value={controls}
@@ -88,6 +84,6 @@ export function ControlsSection({
           }
         />
       )}
-    </details>
+    </div>
   );
 }

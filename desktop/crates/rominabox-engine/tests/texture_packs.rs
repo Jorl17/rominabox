@@ -295,9 +295,9 @@ fn textures_for_flycast_keep_product_punctuation_and_normalize_texture_hashes() 
     assert_eq!(drop.texture_pack.as_ref(), Some(&pack));
     let adapter: TextureAdapter = serde_json::from_str("\"flycast\"").unwrap();
     assert_eq!(adapter.location(), TextureLocation::System);
-    assert!(!adapter.accepts_zip());
+    assert!(!adapter.keeps_zip());
     assert_eq!(TextureAdapter::Pcee2.location(), TextureLocation::Content);
-    assert!(TextureAdapter::Pcee2.accepts_zip());
+    assert!(TextureAdapter::Pcee2.keeps_zip());
     let plan = adapter.inspect(&game, &pack).unwrap();
     assert_eq!(plan.count, 2);
     assert_eq!(plan.files.len(), 2);
@@ -385,14 +385,14 @@ fn textures_for_gliden64_require_matching_colour_files_for_alpha_masks() {
 }
 
 #[test]
-fn textures_reject_nonportable_ids_and_archives_for_loose_only_cores() {
+fn unpack_archives_for_loose_cores_and_reject_nonportable_ids() {
     let root = Scratch::dir("textures-unpack");
     let zip = root.join("pack.zip");
     archive(&zip, &[("12345678.png", &png())]);
-    assert!(TextureAdapter::Flycast
+    let expanded = TextureAdapter::Flycast
         .inspect(&dreamcast(&root), &zip)
-        .unwrap_err()
-        .contains("unpacked"));
+        .unwrap();
+    assert_eq!(fs::read(&expanded.files[0].source).unwrap(), png());
     let unsafe_game = cartridge(&root, "..\\BAD", 1);
     assert!(TextureAdapter::GlideN64
         .inspect(&unsafe_game, &root)
@@ -455,9 +455,9 @@ fn recognise_unpacked_images_and_wrapped_archives_without_claiming_game_folders(
         assert_eq!(drop.texture_pack.as_ref(), Some(path));
         assert!(drop.rom.is_none());
     }
-    assert!(split_drop(&[loose, zipped])
-        .unwrap_err()
-        .contains("one HD texture pack"));
+    let drop = split_drop(&[loose.clone(), zipped.clone()]).unwrap();
+    assert_eq!(drop.texture_pack, Some(loose));
+    assert_eq!(drop.additional_texture_packs, vec![zipped]);
     game(&root);
     let folder = root.to_path_buf();
     let drop = split_drop(std::slice::from_ref(&folder)).unwrap();
@@ -624,7 +624,10 @@ fn offer_loose_dreamcast_packs_for_single_and_combined_exports() {
         }))
         .unwrap();
         let result = to_value(q.check().unwrap()).unwrap();
-        assert_eq!(result["textures"], json!({"acceptsZip":false,"images":1}));
+        assert_eq!(
+            result["textures"],
+            json!({"acceptsZip":true,"accepts7z":true,"images":1})
+        );
         assert!(result["controls"].as_array().unwrap().iter().any(|c| {
             c["key"] == "precache" && c["group"] == "textures" && c["default"] == "disabled"
         }));
@@ -644,7 +647,7 @@ fn gamecube_selects_the_right_region_for_a_folder_drop() {
     fs::write(&game, disc).unwrap();
     let adapter = TextureAdapter::Dolphin;
     assert_eq!(adapter.location(), TextureLocation::Saves);
-    assert!(!adapter.accepts_zip());
+    assert!(!adapter.keeps_zip());
     for id in ["GAME01", "GAM", "GAMP01"] {
         let sub = pack.join(id).join("GUI");
         fs::create_dir_all(&sub).unwrap();
@@ -695,4 +698,36 @@ fn gamecube_selects_the_right_region_for_a_folder_drop() {
     }
     fs::write(pack.join("GAMP01/GUI").join(name), b"incomplete").unwrap();
     assert!(adapter.inspect(&root.join("title.gcm"), &pack).is_err());
+}
+
+#[test]
+fn seven_zip_images_go_to_the_game_and_unsafe_names_are_rejected() {
+    use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
+    let root = Scratch::dir("seven-zip");
+    let disc = game(&root);
+    let path = root.join("replacements.7z");
+    let write = |name: &str| {
+        let mut archive = ArchiveWriter::create(&path).unwrap();
+        archive
+            .push_archive_entry(ArchiveEntry::new_file(name), Some(Cursor::new(png())))
+            .unwrap();
+        archive.finish().unwrap();
+    };
+    write("SLUS-25012/replacements/aabbccdd-00001111.png");
+    let drop = rominabox_engine::content::split_drop(&[path.clone(), disc.clone()]).unwrap();
+    assert_eq!(drop.texture_pack.as_ref(), Some(&path));
+    let plan = TextureAdapter::Pcee2.inspect(&disc, &path).unwrap();
+    let staged = plan.files[0].source.clone();
+    assert_eq!(fs::read(&staged).unwrap(), png());
+    assert_eq!(
+        plan.files[0].relative,
+        Path::new("textures/SLUS-25012/replacements/aabbccdd-00001111.png")
+    );
+    std::mem::drop(plan);
+    assert!(!staged.exists());
+    write("../aabbccdd-00001111.png");
+    assert!(TextureAdapter::Pcee2
+        .inspect(&disc, &path)
+        .unwrap_err()
+        .contains("Unsafe"));
 }

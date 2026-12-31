@@ -70,6 +70,14 @@ describe("App workflow", () => {
     const policy = advanced.querySelector(
       "#folder-install",
     ) as HTMLSelectElement;
+    expect(policy.labels?.[0].textContent).toBe(
+      "Install data files on first launch",
+    );
+    expect(Array.from(policy.options, (o) => o.textContent)).toEqual([
+      "Ask once",
+      "Yes",
+      "No",
+    ]);
     expect(policy.value).toBe("prompt");
     expect(Array.from(policy.options).map((o) => o.value)).toEqual([
       "prompt",

@@ -48,6 +48,10 @@ int main(int argc, char **argv)
       rib_menu_destroy(menu);
       return failures ? 1 : 0;
    }
+   const auto ini = std::filesystem::u8path(folder) / "config/ROM-in-a-Box/ini.cfg";
+   std::filesystem::create_directories(ini.parent_path());
+   const std::string shipped = "EmuCore/EnableGameFixes = \"true\"\n";
+   filestream_write_file(ini.u8string().c_str(), shipped.data(), shipped.size());
    check(inspect.text("quality-state") == "ORIGINAL", "video shows the current preset");
    click_and_frame(menu, "quality");
    click_and_frame(menu, "quality-4");
@@ -65,7 +69,19 @@ int main(int argc, char **argv)
    frame(menu);
    check(!inspect.has_class("body", "editing-settings") && scale == "6",
          "a failed start cannot leave the game blocked");
-   for (std::string outcome : {"crash", "cancel", "closed", "apply"})
+   click_and_frame(menu, "quality-edit");
+   const auto installing = folder + "edit-installing";
+   filestream_write_file(installing.c_str(), "", 0);
+   host.editor_active = true;
+   host.clock_us += 61000000;
+   frame(menu);
+   check(inspect.has_class("body", "editing-settings"), "a long install keeps the menu paused");
+   host.editor_active = false;
+   host.clock_us += 31000000;
+   frame(menu);
+   check(!inspect.has_class("body", "editing-settings") && !std::filesystem::exists(installing),
+         "a crashed installer releases the menu and retires its marker");
+   for (std::string outcome : {"crash", "stale", "cancel", "closed", "apply"})
    {
       click_and_frame(menu, "quality-edit");
       auto text = read_file(std::filesystem::u8path(request));
@@ -78,16 +94,32 @@ int main(int argc, char **argv)
       frame(menu);
       check(visible("editing-title") && !visible("background-pause-title"),
             "show why the menu is paused instead of the background message");
+      if (outcome == "closed")
+      {
+         // The same graphics context lifecycle as a transition to fullscreen.
+         rib_menu_context_destroy(menu);
+         rib_menu_context_reset(menu);
+         frame(menu);
+         check(visible("editing-title"), "the pause card survives a graphics context reset");
+      }
+      hover_and_frame(menu, "quality-0");
+      host.pointer.pressed = true;
+      frame(menu);
+      host.pointer.pressed = false;
+      frame(menu);
       rib_menu_key(menu, RIB_KEY_CANCEL);
       rib_menu_key(menu, RIB_KEY_RESUME);
       rib_menu_key(menu, RIB_KEY_TOGGLE);
-      check(rib_menu_consume_toggle(menu) && inspect.has_class("body", "editing-settings"),
+      check(!host.resumes && !host.fullscreen_toggles && !host.quit && rib_menu_consume_toggle(menu)
+               && inspect.has_class("body", "editing-settings"),
             "keep the game paused and ignore input while editing");
       if (outcome != "crash")
       {
          std::string answer = "session = \"" + text.substr(2, 32) + "\"\n";
+         if (outcome == "stale")
+            answer = "session = \"old\"\npcsx2_upscale_multiplier = \"1\"\n";
          if (outcome == "apply")
-            answer += "pcsx2_upscale_multiplier = \"3\"\nunrelated = \"bad\"\n";
+            answer += "pcsx2_upscale_multiplier = \"3\"\nunrelated = \"bad\"\nEmuCore/EnableGameFixes = \"false\"\n";
          filestream_write_file(reply.c_str(), answer.data(), answer.size());
       }
       host.clock_us += 250000;
@@ -96,12 +128,14 @@ int main(int argc, char **argv)
       host.editor_active = host.waits_in_background = false;
       host.clock_us += 250000;
       frame(menu);
+      frame(menu);
       check(!inspect.has_class("body", "editing-settings") && visible("quality-edit"),
             "return to Quality on window close or crash");
       check(scale == (outcome == "apply" ? "3" : "6") && !host.options.count("unrelated"),
             "only apply confirmed settings declared by the core");
       check(read_file(std::filesystem::u8path(request)).empty(), "retire the request");
    }
+   check(read_file(ini) == "EmuCore/EnableGameFixes = \"false\"\n", "save restart-only choices");
    click_and_frame(menu, "quality-0");
    click_and_frame(menu, "quality-custom");
    check(scale == "3" && filter == "16", "the player can return to Custom");

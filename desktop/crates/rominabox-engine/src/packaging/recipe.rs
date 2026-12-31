@@ -109,6 +109,18 @@ pub(super) fn write(
             rom: portable(rom_relative),
             enhancements: crate::enhancements::Selection {
                 texture_pack: texture_path.map(portable),
+                additional_texture_packs: Vec::new(),
+                patch_files: request
+                    .game
+                    .enhancements
+                    .patch_files
+                    .iter()
+                    .filter(|file| file.keep_for_update())
+                    .map(crate::enhancements::PatchFile::for_update)
+                    .collect::<Result<_, _>>()
+                    .map_err(|message| ExportError::new(ErrorStage::Configure, message))?,
+                // Updates reuse the already staged textures.
+                convert_bc7: false,
                 ..request.game.enhancements.clone()
             },
             icon,
@@ -143,7 +155,7 @@ pub(crate) fn read(resources: &Path) -> Result<Recipe, String> {
     let game = &mut recipe.game;
     let mut paths: Vec<&mut PathBuf> = vec![&mut game.rom];
     paths.extend(game.icon.as_mut());
-    paths.extend(game.enhancements.texture_pack.as_mut());
+    paths.extend(game.enhancements.pack_paths());
     paths.extend(game.background.as_mut());
     paths.extend(game.firmware.iter_mut());
     paths.extend(game.files.added.iter_mut());

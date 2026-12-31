@@ -15,6 +15,7 @@ import {
   inspectHandlers,
   nativeBridge,
   openDetails,
+  chooseConsole,
   travelingHandlers,
   waitForText,
 } from "./App.testing";
@@ -101,20 +102,33 @@ async function selectFile(selector: string, file: File) {
 }
 
 async function press(label: string) {
-  const control = button(label);
+  const control =
+    container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${label}"]`,
+    ) ?? button(label);
   expect(control.disabled).toBe(false);
   await act(async () => control.click());
 }
 
-async function gameSettings() {
+async function card(label: string) {
+  const control = container.querySelector<HTMLButtonElement>(
+    '.menu-card[aria-label="' + label + '"]',
+  )!;
+  await act(async () => control.click());
+}
+async function back() {
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>(".panel-back")!.click(),
+  );
+}
+async function gameSettings(label: string) {
   nativeBridge.on = true;
   await press("Next");
-  await waitForText("Game settings");
+  await waitForText(label);
+  await press(label);
   const section =
-    container.querySelector<HTMLDetailsElement>(".settings-import")!;
-  expect(section.open).toBe(false);
-  act(() => section.parentElement!.querySelector("summary")!.click());
-  act(() => section.querySelector("summary")!.click());
+    container.querySelector<HTMLDialogElement>(".settings-dialog")!;
+  expect(section.open).toBe(true);
   return section;
 }
 
@@ -125,7 +139,7 @@ it("reviews global and matching game settings before overrides and restores earl
     fixture.mkdir("gamesettings");
     fixture.write(
       "inis/PCSX2.ini",
-      "[EmuCore]\nEnableGameFixes=false\n[EmuCore/GS]\nupscale_multiplier=3\n[Folders]\nBios=private-location",
+      "[EmuCore]\nEnableGameFixes=false\n[EmuCore/GS]\nupscale_multiplier=3\nLoadTextureReplacementsAsync=true\nPrecacheTextureReplacements=false\n[Folders]\nBios=private-location",
     );
     const path = fixture.write("disc.iso", disc());
     const firmware = fixture.write("test.bin", bios());
@@ -145,7 +159,15 @@ it("reviews global and matching game settings before overrides and restores earl
     await waitForText("Add BIOS files (optional)");
     await selectFile("input[data-firmware]", new File([""], firmware));
     await waitForText("Ready to go");
-    const section = await gameSettings();
+    await gameSettings("Copy settings from PCSX2");
+    await press("Close settings");
+    await card("Visual enhancements");
+    await press("Ultra");
+    await press("Custom");
+    await press("Original");
+    expect(
+      container.querySelector<HTMLDetailsElement>(".game-options")?.open,
+    ).toBe(false);
     const resolution = container.querySelector<HTMLSelectElement>(
       "#game-option-resolution",
     )!;
@@ -155,6 +177,11 @@ it("reviews global and matching game settings before overrides and restores earl
       resolution.dispatchEvent(new Event("change", { bubbles: true }));
     });
 
+    expect(button("Custom").getAttribute("aria-pressed")).toBe("true");
+    await back();
+    await press("Copy settings from PCSX2");
+    const section =
+      container.querySelector<HTMLDialogElement>(".settings-dialog")!;
     // Redirect just the platform-specific folder lookup to the fixture.
     const real = bridge.importSettings;
     vi.spyOn(bridge, "importSettings").mockImplementation((request) => {
@@ -172,49 +199,89 @@ it("reviews global and matching game settings before overrides and restores earl
     );
     const pick = vi
       .spyOn(bridge, "pickSettings")
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
       .mockResolvedValue(fixture.root);
+    await press("Choose PCSX2 folder");
+    await press("Choose file");
+    await press("Paste or type");
+    await press("Cancel");
+    await press("Close settings");
+    expect(container.textContent).not.toContain("Drop one file at a time.");
+    await press("Copy settings from PCSX2");
+    expect(section.textContent).toContain(
+      "You can review the changes before applying them.",
+    );
     await press("Choose PCSX2 folder");
     expect(pick).toHaveBeenCalledWith("pcsx2", true);
     expect(section.textContent).toContain(
       "global PCSX2 settings and settings for this edition",
     );
-    expect(section.textContent).toContain("Replaces your choice");
-    expect(section.textContent).toContain("What won’t be imported");
+    expect(
+      Array.from(
+        section.querySelectorAll(".changes li"),
+        (row) => row.textContent,
+      ),
+    ).toEqual(["Internal Resolution 2× → 4×", "Automatic game fixes On → Off"]);
+    expect(section.textContent).not.toContain("What won’t be imported");
+    expect(section.textContent).not.toContain("Replaces your choice");
     expect(container.textContent).not.toContain("private-location");
     expect(resolution.value).toBe("2");
     expect(resolution.disabled).toBe(false);
     await press("Apply settings");
-    expect(resolution.value).toBe("4");
-    expect(resolution.disabled).toBe(true);
-    expect(section.textContent).toContain("2 imported");
+    await waitForText("2 imported");
+    await card("Visual enhancements");
+    const current = () =>
+      container.querySelector<HTMLSelectElement>("#game-option-resolution")!;
+    expect(current().value).toBe("4");
+    expect(current().disabled).toBe(true);
+    await press("Copy graphics settings from PCSX2");
+    const graphics = container.querySelector(".settings-dialog")!;
 
+    await press("Use my PCSX2 settings");
+    expect(graphics.textContent).toContain("No changes to apply.");
+    expect(graphics.textContent).not.toContain("Apply settings");
+    await press("Cancel");
     await press("Paste or type");
-    const text = section.querySelector("textarea")!;
+    const text = graphics.querySelector("textarea")!;
     act(() => {
       Object.getOwnPropertyDescriptor(
         HTMLTextAreaElement.prototype,
         "value",
-      )!.set!.call(text, "[EmuCore/GS]\nupscale_multiplier = 6");
+      )!.set!.call(
+        text,
+        "[EmuCore/GS]\nupscale_multiplier = 6\n[EmuCore]\nEnableGameFixes=true",
+      );
       text.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await press("Preview settings");
-    expect(section.textContent).toContain("Internal Resolution");
-    expect(section.textContent).not.toContain("Automatic game fixes");
-    expect(resolution.value).toBe("4");
+    expect(graphics.textContent).toContain("Internal Resolution");
+    expect(graphics.textContent).not.toContain("Automatic game fixes");
+    expect(current().value).toBe("4");
     await press("Apply settings");
-    expect(resolution.value).toBe("6");
+    expect(current().value).toBe("6");
+    await press("Copy graphics settings from PCSX2");
     await act(async () =>
-      section
+      graphics
         .querySelector<HTMLButtonElement>(
           '[aria-label="Remove Internal Resolution"]',
         )!
         .click(),
     );
-    expect(resolution.value).toBe("2");
-    expect(resolution.disabled).toBe(false);
-    expect(section.textContent).toContain("1 imported");
+    expect(current().value).toBe("2");
+    expect(current().disabled).toBe(false);
+    await press("Close settings");
+    await back();
+    await card("Advanced");
+    const fixes = container.querySelector<HTMLSelectElement>(
+      "#game-option-gameFixes",
+    )!;
+    expect(fixes.value).toBe("false");
+    expect(fixes.disabled).toBe(true);
+    await press("Copy compatibility settings from PCSX2");
     await press("Remove all");
-    expect(section.textContent).not.toContain("Imported settings");
+    expect(fixes.disabled).toBe(false);
+    expect(fixes.value).toBe("true");
   } finally {
     fixture.clear();
   }
@@ -232,7 +299,7 @@ it("imports an options file for a Game Boy game without offering PCSX2 choices",
       size: file.size,
     });
     await openDetails("colors.gb");
-    const section = await gameSettings();
+    const section = await gameSettings("Import settings");
     expect(section.textContent).not.toContain("PCSX2");
     const file = fixture.write(
       "colors.opt",
@@ -243,11 +310,13 @@ it("imports an options file for a Game Boy game without offering PCSX2 choices",
     expect(pick).toHaveBeenCalledWith("libretro", false);
     expect(section.textContent).toContain("Game Boy Color");
     await press("Apply settings");
+    await card("Visual enhancements");
     const palette = container.querySelector<HTMLSelectElement>(
       "#game-option-palette",
     )!;
     expect(palette.value).toBe("GBC");
     expect(palette.disabled).toBe(true);
+    await press("Import graphics settings");
     await press("Remove all");
     expect(palette.value).toBe("auto");
     expect(palette.disabled).toBe(false);
@@ -255,3 +324,48 @@ it("imports an options file for a Game Boy game without offering PCSX2 choices",
     fixture.clear();
   }
 });
+
+it("keeps a region override in Advanced when leaving and returning", async () => {
+  await openDetails("game.md");
+  await chooseConsole("megadrive");
+  await press("Next");
+  await card("Advanced");
+  const region = () =>
+    container.querySelector<HTMLSelectElement>("#game-option-region")!;
+  expect(
+    region().closest("details")?.querySelector("summary")?.textContent,
+  ).toContain("Compatibility");
+  expect(region().selectedOptions[0].textContent).toBe("Automatic");
+  await act(async () => {
+    region().value = "ntsc-j";
+    region().dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await back();
+  await card("Advanced");
+  expect(region().selectedOptions[0].textContent).toBe("Japan");
+});
+
+it.each(["dreamcast", "n64", "ps2"])(
+  "offers Original on a fresh %s project, then applies the selected preset",
+  async (system) => {
+    await openDetails(
+      system === "n64"
+        ? "game.z64"
+        : system === "dreamcast"
+          ? "game.cue"
+          : "disc.iso",
+    );
+    await chooseConsole(system);
+    await press("Next");
+    await card("Visual enhancements");
+    expect(button("Original").getAttribute("aria-pressed")).toBe("true");
+    await press("High");
+    const resolution = container.querySelector<HTMLSelectElement>(
+      "#game-option-resolution",
+    )!;
+    expect(resolution.selectedOptions[0].textContent).toBe("4×");
+    await back();
+    await card("Visual enhancements");
+    expect(button("High").getAttribute("aria-pressed")).toBe("true");
+  },
+);

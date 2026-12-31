@@ -42,6 +42,42 @@ static int ask_for_zip(HWND owner, HWND game_window, int saving, const char *sug
     return WideCharToMultiByte(CP_UTF8, 0, file, -1, out, (int)out_size, NULL, NULL) > 0;
 }
 
+/* The launcher chooses both paths. Neither comes from the relay. */
+static wchar_t installer[RIB_GAME_DATA_PATH_SIZE];
+
+void settings_installer_folder(const char *folder) {
+    char path[RIB_GAME_DATA_PATH_SIZE];
+    if (!fs_join(path, sizeof path, folder, "Runtime/editor-install.exe"))
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, installer, RIB_GAME_DATA_PATH_SIZE);
+}
+
+static int open_settings(const char *data_dir) {
+    wchar_t exe[RIB_GAME_DATA_PATH_SIZE], document[RIB_GAME_DATA_PATH_SIZE];
+    wchar_t command[RIB_GAME_DATA_PATH_SIZE * 2 + 32];
+    char path[RIB_GAME_DATA_PATH_SIZE];
+    DWORD size = sizeof exe;
+    STARTUPINFOW start = {0};
+    PROCESS_INFORMATION process;
+    start.cb = sizeof start;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\ROM-in-a-Box", L"SettingsEditor1",
+                     RRF_RT_REG_SZ, NULL, exe, &size) != ERROR_SUCCESS
+        || GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) {
+        if (!installer[0] || GetFileAttributesW(installer) == INVALID_FILE_ATTRIBUTES)
+            return 0;
+        wcscpy(exe, installer);
+    }
+    if (fs_join(path, sizeof path, data_dir, "edit.ribsettings") != 0
+        || !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, document, RIB_GAME_DATA_PATH_SIZE))
+        return 0;
+    if (swprintf(command, sizeof command / sizeof *command, L"\"%ls\" --edit-game \"%ls\"", exe, document) < 0
+        || !CreateProcessW(exe, command, NULL, NULL, FALSE, 0, NULL, NULL, &start, &process))
+        return 0;
+    AllowSetForegroundWindow(process.dwProcessId);
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return 1;
+}
+
 void game_data_request(int what, const char *data_dir, HWND owner, HWND game_window, rib_pad_relay_data *reply) {
     char path[RIB_GAME_DATA_PATH_SIZE];
     char sentence[RIB_GAME_DATA_ERROR_SIZE] = "";
@@ -54,6 +90,9 @@ void game_data_request(int what, const char *data_dir, HWND owner, HWND game_win
         return;
     }
     switch (what) {
+    case RIB_PAD_RELAY_EDIT_SETTINGS:
+        answer = open_settings(data_dir) ? RIB_DATA_DONE : RIB_DATA_FAILED;
+        break;
     case RIB_PAD_RELAY_EXPORT_DATA: {
         char name[RIB_GAME_DATA_TEXT_SIZE] = "Game data.zip";
         const char *folders[1];

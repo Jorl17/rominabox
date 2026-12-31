@@ -22,6 +22,7 @@ pub fn menu_request(
         background: request.game.background.clone(),
         tint_background: request.game.tint_background,
         system: request.game.system.clone(),
+        enhancements: request.game.enhancements.clone(),
         controls: request.game.controls.clone(),
         hotkeys: request.game.offered_hotkeys(),
         show_menu: request.game.show_menu,
@@ -70,6 +71,27 @@ pub fn stage_menu(
         copy_file(&super::kit_logo(&request.runtime_kit), &menu_assets.join("splash-logo.png"))?;
     }
     Ok(profile)
+}
+
+/// Include the installer only when this game's menu can open the editor.
+pub(super) fn stage_editor(request: &ExportRequest, app: &Path, resources: &Path) -> Result<(), ExportError> {
+    let source = request.runtime_kit.join("editor");
+    if !source.is_dir() {
+        // Kits predating editor installation support local builders only.
+        return Ok(());
+    }
+    match request.game.target {
+        super::ExportTarget::Macos => {
+            let bundle = "Editor Install.app";
+            let dest = app.join("Contents/Helpers").join(bundle);
+            copy_optional_tree(&source.join(bundle), &dest)?;
+            make_executable(&dest.join("Contents/MacOS/EditorInstall"))?;
+        }
+        super::ExportTarget::Windows => {
+            copy_file(&source.join("editor-install.exe"), &app.join("Runtime/editor-install.exe"))?;
+        }
+    }
+    copy_optional_tree(&source.join("licenses"), &resources.join("Legal/Licenses/editor"))
 }
 
 pub(super) fn stage_legal_materials(

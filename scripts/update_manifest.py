@@ -54,6 +54,8 @@ def manifest(version: str, folder: Path, date: str, repository: str) -> dict:
             missing.append(name if not (folder / name).is_file() else signature.name)
             continue
         entries[platform["key"]] = {
+            "size": (folder / name).stat().st_size,
+            "settingsEditor": 1,
             "signature": signature.read_text(encoding="utf-8").strip(),
             "url": f"https://github.com/{repository}/releases/download/v{version}/{name}",
         }

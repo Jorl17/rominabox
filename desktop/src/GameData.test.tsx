@@ -5,6 +5,7 @@ import type * as bridge from "./bridge";
 
 /** The answers we give in place of the engine, and the calls we receive. */
 const engine = vi.hoisted(() => ({
+  drop: undefined as ((files: string[]) => void) | undefined,
   games: [] as bridge.InstalledGame[],
   backups: [] as bridge.BackupGame[],
   check: { kind: "sameGame" } as bridge.DataCheck,
@@ -23,6 +24,30 @@ vi.mock("./bridge", async (importOriginal) => {
     };
   return {
     ...actual,
+    native: true,
+    onAboutRequested: async () => () => {},
+    onNativeDrop: async (cb: (files: string[]) => void) => {
+      engine.drop = cb;
+      return () => {
+        engine.drop = undefined;
+      };
+    },
+    importSettings: called("importSettings", () => ({
+      applied: [
+        {
+          group: "picture",
+          key: "upscale_multiplier",
+          label: "Resolution",
+          value: "4×",
+          choice: "4",
+          control: "resolution",
+          overrides: true,
+        },
+      ],
+      imported: { adapter: "pcsx2", values: { upscale_multiplier: "4" } },
+      global: false,
+      origin: "selected",
+    })),
     games: called("games", () => engine.games),
     readImage: (path: string) => Promise.resolve({ path, url: `blob:${path}` }),
     pickDataSave: called("pickDataSave", () => "/backups/out.zip"),
@@ -39,6 +64,35 @@ vi.mock("./bridge", async (importOriginal) => {
     removeGameData: called("removeGameData", () => undefined),
     resetGameData: called("resetGameData", () => undefined),
     uninstallGame: called("uninstallGame", () => undefined),
+    gameSettings: called("gameSettings", () => ({
+      revision: "start",
+      target: "windows",
+      choices: { resolution: "6" },
+      defaults: { resolution: "4" },
+      options: {
+        controls: [
+          {
+            key: "resolution",
+            group: "picture",
+            label: "Resolution",
+            default: "1",
+            help: "",
+            choices: [
+              ["1", "1×"],
+              ["4", "4×"],
+              ["6", "6×"],
+            ],
+          },
+        ],
+        quality: ["Original", "High", "Ultra"].map((name, index) => ({
+          name,
+          description: "",
+          choices: { resolution: ["1", "4", "6"][index] },
+        })),
+        settingsImport: "pcsx2",
+      },
+    })),
+    saveGameSettings: called("saveGameSettings", () => undefined),
     playGame: called("playGame", () => undefined),
     beginCoreUpdates: called("beginCoreUpdates", () => ({
       rid: 7,
@@ -51,6 +105,14 @@ vi.mock("./bridge", async (importOriginal) => {
 
 import { AppHeader } from "./AppHeader";
 import { GameData } from "./GameData";
+import { RunningSettings } from "./InstalledSettings";
+import { gameSettings } from "./bridge";
+import { invoke } from "@tauri-apps/api/core";
+
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  invoke: vi.fn(),
+}));
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -200,6 +262,69 @@ describe("the Installed games section", () => {
     expect(labelled("Uninstall Pokemon Gold").disabled).toBe(true);
     const icon = container.querySelector<HTMLImageElement>("tbody img");
     expect(icon?.getAttribute("src")).toBe("blob:/data/aaaa/game-icon.png");
+  });
+
+  it("reviews a dropped settings file before applying it to the editor draft", async () => {
+    const settings = await gameSettings(SONIC.identity);
+    const send = vi.mocked(invoke);
+    send.mockResolvedValueOnce({ game: SONIC, settings });
+    await act(async () => root.render(<RunningSettings />));
+    await act(async () => engine.drop!(["/local/game.ini"]));
+    expect(asked("importSettings").at(-1)?.[0]).toMatchObject({
+      source: { kind: "file", path: "/local/game.ini" },
+    });
+    expect(button("Ultra").getAttribute("aria-pressed")).toBe("true");
+    await click(button("Apply settings"));
+    expect(button("High").getAttribute("aria-pressed")).toBe("true");
+    expect(send.mock.calls.some(([cmd]) => cmd === "editor_reply")).toBe(false);
+  });
+
+  it("reviews and applies the same packaged defaults from the paused game", async () => {
+    const settings = await gameSettings(SONIC.identity);
+    const send = vi.mocked(invoke);
+    send.mockResolvedValueOnce({ game: SONIC, settings });
+    await act(async () => root.render(<RunningSettings />));
+    expect(button("Ultra").getAttribute("aria-pressed")).toBe("true");
+    await click(button("Restore defaults"));
+    expect(button("High").getAttribute("aria-pressed")).toBe("true");
+    expect(send).toHaveBeenCalledTimes(1);
+    send.mockResolvedValueOnce(undefined);
+    await click(button("Apply"));
+    expect(send).toHaveBeenLastCalledWith("editor_reply", {
+      choices: { resolution: "4" },
+    });
+    expect(asked("saveGameSettings")).toEqual([]);
+  });
+
+  it("edits a game from its own row and discards cancelled changes", async () => {
+    engine.games = [
+      { ...SONIC, editable: true },
+      { ...GOLD, editable: true },
+    ];
+    await shown();
+    expect(labelled("Edit settings for Pokemon Gold").disabled).toBe(true);
+    await click(labelled("Edit settings for Sonic 3"));
+    expect(button("Ultra").getAttribute("aria-pressed")).toBe("true");
+    await click(button("Original"));
+    await click(button("Cancel"));
+    expect(engine.calls.some(([name]) => name === "saveGameSettings")).toBe(
+      false,
+    );
+    await click(labelled("Edit settings for Sonic 3"));
+    await click(button("Restore defaults"));
+    expect(button("High").getAttribute("aria-pressed")).toBe("true");
+    await click(button("Apply"));
+    expect(engine.calls).toContainEqual([
+      "saveGameSettings",
+      "aaaa",
+      "start",
+      { resolution: "4" },
+    ]);
+    expect(
+      container.querySelector<HTMLInputElement>(
+        'input[aria-label="Choose Sonic 3"]',
+      )?.checked,
+    ).toBe(false);
   });
 
   it("opens a game with Play, also one that is running, which comes to the front", async () => {

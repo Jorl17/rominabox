@@ -154,7 +154,15 @@ def run() -> list[str]:
         # In a new data directory we write the export's value.
         fresh = root / "fresh"
         ship(resources, in_user_data(root, fresh), f'{FILTER} = "disabled"\n')
+        codes = resources / "defaults/codes" / CORE / "game.cht"
+        codes.parent.mkdir(parents=True)
+        write(codes, 'cheats = "1"\ncheat0_code = "AAAA-BBBB"\ncheat0_enable = "true"\n')
         launch(binary, home, root)
+        installed = fresh / "cheats" / CORE / "game.cht"
+        expect("game codes", values(installed), "cheat0_code", "AAAA-BBBB")
+        codes.unlink()
+        launch(binary, home, root)
+        expect("removed game codes", values(installed), "cheat0_code", None)
         expect("fresh data", values(fresh / "config" / CORE / f"{CORE}.opt"), FILTER, "disabled")
 
         # A file that existed before we shipped the value in the export.
@@ -266,6 +274,21 @@ def run() -> list[str]:
             failures.append("firmware: a file the earlier export shipped was left behind")
         if (system / "core-made.dat").read_bytes() != b"core":
             failures.append("firmware: a file the core wrote was touched")
+
+        # PCSX2 reads patches from its system directory. An update can
+        # remove one section or the last file without disturbing other files.
+        pnach = resources / "defaults/pcsx2/patches/TEST-12345_01234567-0.pnach"
+        pnach.parent.mkdir(parents=True, exist_ok=True)
+        installed = system / "pcsx2/patches" / pnach.name
+        for contents in ("[First]\npatch=1", "[Second]\npatch=2"):
+            write(pnach, contents)
+            launch(binary, home, root)
+            if not installed.is_file() or installed.read_bytes() != pnach.read_bytes():
+                failures.append("a PCSX2 patch did not reach the game's system folder")
+        pnach.unlink()
+        launch(binary, home, root)
+        if installed.exists():
+            failures.append("an earlier export left a PCSX2 patch in the game")
 
         # We put the PPF patch of a PlayStation disc at the top of the game's
         # data, the folder where the player starts, because PCSX ReARMed looks
@@ -687,7 +710,22 @@ def run_resource_plan() -> list[str]:
     return []
 
 
+def run_quality_startup() -> None:
+    layer = "windows" if sys.platform == "win32" else "posix"
+    with scratch.scratch("rominabox-quality-startup-") as made:
+        program = Path(made).resolve() / "startup.exe"
+        subprocess.run([
+            toolchain.describe()["cc"], "-Wall", "-Wextra", "-Werror",
+            f"-I{LAUNCHER}", f"-I{ROOT / 'vendor/retroarch'}",
+            str(ROOT / "scripts/native_runtime/test_quality_startup.c"),
+            str(LAUNCHER / "shipped_settings.c"), str(LAUNCHER / "portable_fs.c"),
+            str(LAUNCHER / layer / "portable_fs.c"), "-o", str(program),
+        ], check=True)
+        subprocess.run([str(program)], cwd=made, check=True)
+
+
 def main() -> int:
+    run_quality_startup()
     failures = (run() + run_player_settings() + run_game_manifest() + run_shader_choice() + run_plan_places() + run_forget_places()
                 + run_menu_sounds() + run_resource_plan())
     with scratch.scratch("rominabox-core-options-windows-") as made:

@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
+import zipfile
 from pathlib import Path
 import re
 
@@ -29,10 +31,29 @@ def groups(text: str) -> set[str]:
 
 def index(folder: Path) -> str:
     """Group editions with the same choices. The patch code stays in the core."""
+    return render({path.stem: path.read_bytes() for path in folder.glob("*.pnach")})
+
+
+def embedded(binary: bytes) -> str:
+    """Read the ZIP inside a compiled core without executing it."""
+    end = 0
+    while (offset := binary.find(b"PK\x05\x06", end)) != -1:
+        end = offset + 22
+        try:
+            with zipfile.ZipFile(io.BytesIO(binary[:end])) as archive:
+                files = {Path(n).stem: archive.read(n) for n in archive.namelist() if n.endswith(".pnach")}
+        except zipfile.BadZipFile:
+            continue
+        if files:
+            return render(files)
+    raise ValueError("No embedded patch archive in PCEE2")
+
+
+def render(files: dict[str, bytes]) -> str:
     editions: dict[tuple[str, ...], list[str]] = {}
-    for path in sorted(folder.glob("*.pnach")):
-        names = groups(path.read_text(encoding="utf-8-sig", errors="replace"))
-        editions.setdefault(tuple(sorted(names)), []).append(path.stem)
+    for key, data in sorted(files.items()):
+        names = groups(data.decode("utf-8-sig", errors="replace"))
+        editions.setdefault(tuple(sorted(names)), []).append(key)
     if not editions:
         raise ValueError("No game patches found")
     lines = []

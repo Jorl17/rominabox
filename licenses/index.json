@@ -271,6 +271,15 @@
  },
  {
   "group": "crates",
+  "name": "bcdec_rs-0.2.1",
+  "title": "bcdec_rs",
+  "version": "0.2.1",
+  "licence": "MIT",
+  "usedBy": "the builder",
+  "file": "crates/bcdec_rs-0.2.1.txt"
+ },
+ {
+  "group": "crates",
   "name": "bit-set-0.8.0",
   "title": "bit-set",
   "version": "0.8.0",
@@ -1657,6 +1666,15 @@
  },
  {
   "group": "crates",
+  "name": "lzma-rust2-0.27.0",
+  "title": "lzma-rust2",
+  "version": "0.27.0",
+  "licence": "Apache-2.0",
+  "usedBy": "the builder",
+  "file": "crates/lzma-rust2-0.27.0.txt"
+ },
+ {
+  "group": "crates",
   "name": "markup5ever-0.38.0",
   "title": "markup5ever",
   "version": "0.38.0",
@@ -2080,6 +2098,15 @@
  },
  {
   "group": "crates",
+  "name": "ppmd-rust-1.6.0",
+  "title": "ppmd-rust",
+  "version": "1.6.0",
+  "licence": "CC0-1.0 OR MIT-0",
+  "usedBy": "the builder",
+  "file": "crates/ppmd-rust-1.6.0.txt"
+ },
+ {
+  "group": "crates",
   "name": "precomputed-hash-0.1.1",
   "title": "precomputed-hash",
   "version": "0.1.1",
@@ -2500,6 +2527,15 @@
   "licence": "MIT OR Apache-2.0",
   "usedBy": "the builder",
   "file": "crates/servo_arc-0.4.3.txt"
+ },
+ {
+  "group": "crates",
+  "name": "sevenz-rust2-0.30.0",
+  "title": "sevenz-rust2",
+  "version": "0.30.0",
+  "licence": "Apache-2.0",
+  "usedBy": "the builder",
+  "file": "crates/sevenz-rust2-0.30.0.txt"
  },
  {
   "group": "crates",

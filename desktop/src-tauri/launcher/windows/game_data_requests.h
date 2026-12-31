@@ -11,6 +11,9 @@
 
 #include "../../../../vendor/retroarch/rominabox_pad_relay.h"
 
+/* The helper in this game's unpacked runtime. Only the launcher knows its location. */
+void settings_installer_folder(const char *folder);
+
 /* Perform `what` (RIB_PAD_RELAY_EXPORT_DATA, CHOOSE_IMPORT or CONFIRM_IMPORT)
  * for the game whose data is in `data_dir`, with our dialogs owned by
  * `owner`, and write what happened in `reply`. When a dialog closes, we give

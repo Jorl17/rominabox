@@ -35,6 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import built  # noqa: E402
 import kit_assets  # noqa: E402
+import editor_installer  # noqa: E402
 import licences  # noqa: E402
 import native_build  # noqa: E402
 import prepare_runtime  # noqa: E402
@@ -100,6 +101,7 @@ def stage(build: Path, requested: Path | None = None) -> Path:
     native, missing = licences.player_components(build, platform)
     missing += licences.toolchain_differences(native, toolchain.installation())
     kit_assets.stage(kit)
+    editor_installer.stage(kit, target)
     for placed in declared["files"].values():
         source = source_of(placed["from"], build)
         if source is not None:

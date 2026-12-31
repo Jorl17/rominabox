@@ -9,8 +9,8 @@ type OpeningProps = {
   selection: { name: string; size?: number } | null;
   pendingBios: string[];
   removeBios: (path: string) => void;
-  pendingPack: string | null;
-  removePack: () => void;
+  pendingPack: string[];
+  removePack: (file: string) => void;
   busy: string | null;
   dragging: boolean;
   setDragging: (value: boolean) => void;
@@ -65,15 +65,20 @@ export function OpeningStep({
             </button>
           </div>
         ))}
-        {pendingPack && (
-          <div className="waiting-pack" role="status">
-            HD texture pack · {baseName(pendingPack)}
-            <button className="text-button" onClick={removePack}>
-              Remove pack
-            </button>
-            <div>Choose the game to apply this pack.</div>
-          </div>
-        )}
+        {pendingPack.map((path) => {
+          const patch = bridge.isPatchFile(path);
+          return (
+            <div key={path} className="waiting-pack" role="status">
+              {patch ? "Patch" : "HD texture pack"} · {baseName(path)}
+              <button className="text-button" onClick={() => removePack(path)}>
+                Remove {patch ? "patch" : "pack"}
+              </button>
+              <div>
+                Choose the game to apply this {patch ? "patch" : "pack"}.
+              </div>
+            </div>
+          );
+        })}
         <button className="secondary" onClick={chooseGame}>
           {selection ? "Change file" : "Choose a file"}
           <Plus size={17} />

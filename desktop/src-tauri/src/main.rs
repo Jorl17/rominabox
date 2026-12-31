@@ -18,6 +18,7 @@ use std::{
 };
 use tauri::{Emitter, Manager};
 
+mod editor;
 mod updates;
 
 #[tauri::command]
@@ -399,6 +400,20 @@ async fn games() -> Result<Vec<game_library::InstalledGame>, String> {
 }
 
 #[tauri::command]
+async fn game_settings(identity: String) -> Result<game_library::GameSettings, String> {
+    with_library(move |library| library.game_settings(&identity)).await
+}
+
+#[tauri::command]
+async fn save_game_settings(
+    identity: String,
+    revision: String,
+    choices: std::collections::BTreeMap<rominabox_engine::enhancements::Setting, String>,
+) -> Result<(), String> {
+    with_library(move |library| library.save_game_settings(&identity, &revision, choices)).await
+}
+
+#[tauri::command]
 async fn game_data_export(identities: Option<Vec<String>>, zip: PathBuf) -> Result<Vec<game_data::Game>, String> {
     with_library(move |library| library.export(identities.as_deref(), &zip)).await
 }
@@ -625,6 +640,14 @@ fn main() {
     if let Some(code) = installer_request(&context.config().identifier) {
         std::process::exit(code);
     }
+    #[cfg(windows)]
+    let context = {
+        let mut context = context;
+        if editor::launch_request().is_some() {
+            context.config_mut().app.windows.clear();
+        }
+        context
+    };
     with_menu(tauri::Builder::default())
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
@@ -641,7 +664,6 @@ fn main() {
                         }
                     });
                 }
-                window.show()?;
             }
             Ok(())
         })
@@ -649,6 +671,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(ExportControl::default())
+        .manage(editor::Editors::default())
         .manage(updates::PendingUpdate::default())
         .invoke_handler(tauri::generate_handler![
             inspect_game,
@@ -680,6 +703,10 @@ fn main() {
             capture_pad_position,
             cancel_pad_capture,
             games,
+            editor::editor_document,
+            editor::editor_reply,
+            game_settings,
+            save_game_settings,
             game_data_export,
             game_data_open,
             game_data_check,
@@ -695,6 +722,7 @@ fn main() {
             updates::builder_update_check,
             updates::builder_update_install
         ])
-        .run(context)
-        .expect("failed to run ROM-in-a-Box desktop shell");
+        .build(context)
+        .expect("failed to build ROM-in-a-Box desktop shell")
+        .run(editor::event);
 }

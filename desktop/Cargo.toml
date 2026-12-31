@@ -1,8 +1,9 @@
 # The Rust workspace of the builder, with one lockfile and one target for
-# its two packages.
+# its packages.
 #
 # crates/rominabox-engine  the code behind the builder and the command line,
 #                          and the command line itself (rominabox-cli)
+# crates/rominabox-editor-install  on-demand installer for the game settings editor
 # src-tauri                the builder's window: Tauri, its configuration and
 #                          main.rs, from which we call the engine
 #
@@ -14,7 +15,7 @@
 # rominabox-catalog and rominabox-scratch are standalone packages with their
 # own [workspace] tables, so they are not part of this one.
 [workspace]
-members = ["src-tauri", "crates/rominabox-engine"]
+members = ["src-tauri", "crates/rominabox-engine", "crates/rominabox-editor-install"]
 exclude = ["crates/rominabox-catalog", "crates/rominabox-scratch"]
 resolver = "2"
 
@@ -23,3 +24,12 @@ resolver = "2"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 serde_json = "1"
 windows-sys = "0.59"
+
+# The editor installer travels with each game, including both CPUs on universal Macs.
+[profile.editor]
+inherits = "release"
+opt-level = "z"
+codegen-units = 1
+lto = true
+strip = "symbols"
+panic = "abort"

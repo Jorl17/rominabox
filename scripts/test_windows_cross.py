@@ -42,10 +42,15 @@ def check_export(kit: Path, folder: Path) -> None:
     rom = folder / "Edges.nes"
     rom.write_bytes(picture_edges.edge_rom())
     os.environ["ROMINABOX_OFFLINE"] = "1"
+    for menu in (True, False):
+        check_cartridge(kit, folder, cache, rom, core, menu)
+
+
+def check_cartridge(kit: Path, folder: Path, cache: Path, rom: Path, core: Path, menu: bool) -> None:
     result = hands_on_game.export({
         "target": "windows", "title": "Edges", "system": "nes", "rom": str(rom),
-        "runtimeKit": str(kit), "coreCache": str(cache), "outputDir": str(folder / "output"),
-        "online": False,
+        "runtimeKit": str(kit), "coreCache": str(cache), "outputDir": str(folder / ("menu" if menu else "bare")),
+        "online": False, "showMenu": menu,
     })
     program = Path(result["appPath"])
     check_x64(program)
@@ -54,7 +59,12 @@ def check_export(kit: Path, folder: Path) -> None:
         raise SystemExit(f"{program} has no game")
     files = dict(pack.files)
     binaries = {name for name in files if name.lower().endswith((".exe", ".dll", ".so", ".dylib"))}
-    if binaries != {"Runtime/retroarch.exe", "Resources/game-core.dll"}:
+    expected = {"Runtime/retroarch.exe", "Resources/game-core.dll"}
+    if menu:
+        expected.add("Runtime/editor-install.exe")
+        if files.get("Runtime/editor-install.exe") != (kit / "editor/editor-install.exe").stat().st_size:
+            raise SystemExit("The export did not include the expected settings installer")
+    if binaries != expected:
         raise SystemExit(f"Unexpected game binaries: {sorted(binaries)}")
     for name, source in (("Resources/content/Edges.nes", rom), ("Resources/game-core.dll", core)):
         if files.get(name) != source.stat().st_size:

@@ -1,0 +1,27 @@
+.panel-back {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  border: none;
+  background: none;
+  padding: 0;
+  font-weight: 800;
+  text-align: left;
+}
+.panel-back svg {
+  box-sizing: border-box;
+  padding: 5px;
+  width: 34px;
+  height: 34px;
+  box-shadow: 2px 2px var(--ink);
+  border: 2px solid var(--ink);
+}
+.panel-back:hover,
+.panel-back:focus-visible {
+  color: var(--accent);
+}
+.panel-back:hover svg,
+.panel-back:focus-visible svg {
+  color: var(--ink);
+  background: var(--highlight);
+}

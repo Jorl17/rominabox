@@ -20,8 +20,35 @@
 .texture-pack [role="status"] {
   color: var(--accent);
 }
+.texture-pack > summary [role="status"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .texture-pack > summary .help-button {
   color: var(--warning);
+}
+.texture-compatibility {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 7px 0 0 23px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.texture-compatibility > svg {
+  color: var(--warning);
+}
+.texture-compatibility > .lucide-check {
+  color: var(--ok);
+}
+.texture-compatibility .text-button {
+  margin-left: 5px;
+  color: var(--accent);
+  font-weight: 700;
 }
 .waiting-pack .text-button {
   margin-left: 10px;
@@ -41,4 +68,73 @@
 }
 .texture-actions .secondary {
   min-height: 36px;
+}
+
+.pack-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.pack-line strong {
+  flex: 1;
+}
+.pack-line svg {
+  flex-shrink: 0;
+}
+.pack-line .icon-button {
+  width: 30px;
+  height: 30px;
+  color: var(--accent);
+}
+.pack-item .icon-button {
+  transition: none;
+}
+.pack-slot {
+  display: flow-root;
+}
+.pack-grip {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 30px;
+  user-select: none;
+}
+.pack-grip[aria-disabled="false"] {
+  cursor: grab;
+  touch-action: none;
+}
+.pack-item.moving {
+  position: relative;
+  z-index: 1;
+  background: var(--paper);
+  box-shadow: 0 2px 0 var(--accent);
+}
+.pack-item.moving .pack-grip {
+  cursor: grabbing;
+}
+.pack-item,
+.patch-block {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 10px;
+}
+.patch-block strong {
+  color: var(--muted);
+  font-size: 13px;
+}
+.patch-block .option-toggle,
+.patch-scope .option-toggle {
+  display: flex;
+  margin: 6px 0;
+}
+.patch-scope {
+  border-left: 3px solid var(--accent);
+  padding: 3px 14px;
+}
+.native-patches .secondary {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
 }

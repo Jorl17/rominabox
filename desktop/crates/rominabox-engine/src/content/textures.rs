@@ -16,6 +16,8 @@ use crate::discs::{self, DiscRead};
 use crate::launch_contract::{resource, Resource};
 
 mod android;
+mod archives;
+mod bc7;
 mod dolphin;
 mod loose;
 use android::AndroidPack;
@@ -42,9 +44,11 @@ pub enum TextureLocation {
 }
 
 /// A pack ready for the usual content staging step.
-#[derive(Debug, Default, Eq, PartialEq)]
+#[derive(Debug, Default)]
 pub struct TexturePack {
+    scratch: Vec<tempfile::TempDir>,
     pub(crate) conversion: Option<AndroidPack>,
+    pub(crate) bc7: bc7::Plan,
     /// Destinations relative to the directory in [`TextureAdapter::location`].
     pub files: Vec<ContentFile>,
     /// Bytes to ship, including archive headers and any compression.
@@ -104,14 +108,22 @@ impl TextureAdapter {
         }
     }
 
-    /// Whether an author can select a ZIP directly instead of a folder.
-    pub fn accepts_zip(self) -> bool {
+    /// Whether the core can read a single ZIP without unpacking it.
+    pub fn keeps_zip(self) -> bool {
         matches!(self, Self::Pcee2)
     }
 
-    /// Check an author's selection without unpacking it or changing any files.
-    /// We read archive directories and image headers, without decoding pixels.
+    /// Check names and image headers. Keep temporary sources until staging completes.
     pub fn inspect(self, game: &Path, pack: &Path) -> Result<TexturePack, String> {
+        self.plan(
+            game,
+            pack,
+            false,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+    }
+
+    fn loose_plan(self, game: &Path, pack: &Path) -> Result<TexturePack, String> {
         match self {
             Self::Pcee2 => Pcee2Pack::for_game(game)?.inspect(pack),
             Self::Dolphin => dolphin::inspect(game, pack),
@@ -194,7 +206,7 @@ impl Pcee2Pack {
             self.add_zip(root, info.len())?;
         } else {
             return Err(
-                "Choose a texture pack (.zip or .tar.zst) or a folder of HD textures.".into(),
+                "Choose a texture pack (.zip, .7z or .tar.zst) or a folder of HD textures.".into(),
             );
         }
 
@@ -257,7 +269,9 @@ impl Pcee2Pack {
             } else if let Some(name) = replacement(path) {
                 self.check_path(relative)?;
                 let image = File::open(path).map_err(|_| unreadable(path))?;
-                self.add_image(name, image, size)?;
+                if self.add_image(name, image, size)? == ImageFormat::Bc7 {
+                    self.pack.bc7.loose(path);
+                }
                 // In PCSX2 only the filename identifies the texture.
                 // Omit wrapper folders specific to the source platform.
                 let destination = Path::new("textures")
@@ -300,7 +314,10 @@ impl Pcee2Pack {
             if let Some(name) = replacement(&relative) {
                 self.check_path(&relative)?;
                 let size = entry.size();
-                self.add_image(name, entry, size)?;
+                let compressed = entry.compressed_size();
+                if self.add_image(name, entry, size)? == ImageFormat::Bc7 {
+                    self.pack.bc7.archived(path, index, size, compressed);
+                }
             }
         }
         if before == self.names.len() {
@@ -310,19 +327,21 @@ impl Pcee2Pack {
         self.pack.include(path, destination, bytes)
     }
 
-    fn add_image(&mut self, name: &str, reader: impl Read, size: u64) -> Result<(), String> {
+    fn add_image(
+        &mut self,
+        name: &str,
+        reader: impl Read,
+        size: u64,
+    ) -> Result<ImageFormat, String> {
         let (stem, extension) = name.rsplit_once('.').unwrap();
         if !self.names.insert(stem.to_ascii_lowercase()) {
             return Err(format!(
                 "This pack contains more than one replacement for {name}. Choose a single version."
             ));
         }
-        if !image_header(reader, extension, size) {
-            return Err(format!(
-                "We couldn't read {name}. Choose a pack with valid PNG or DDS textures."
-            ));
-        }
-        Ok(())
+        image_format(reader, extension, size).ok_or_else(|| {
+            format!("We couldn't read {name}. Choose a pack with valid PNG or DDS textures.")
+        })
     }
 }
 
@@ -408,42 +427,51 @@ fn hex(field: &str, width: usize) -> bool {
     !field.is_empty() && field.len() <= width && field.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn image_header(mut reader: impl Read, extension: &str, size: u64) -> bool {
+#[derive(PartialEq, Eq)]
+enum ImageFormat {
+    Bc7,
+    Other,
+}
+
+fn image_header(reader: impl Read, extension: &str, size: u64) -> bool {
+    image_format(reader, extension, size).is_some()
+}
+
+fn image_format(mut reader: impl Read, extension: &str, size: u64) -> Option<ImageFormat> {
     if extension.eq_ignore_ascii_case("png") {
         let mut header = [0; 24];
-        return size > 33
+        return (size > 33
             && reader.read_exact(&mut header).is_ok()
             && &header[..16] == b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"
             && header[16..20] != [0; 4]
-            && header[20..24] != [0; 4];
+            && header[20..24] != [0; 4])
+            .then_some(ImageFormat::Other);
     }
-    let mut header = [0; 128];
-    if size <= 128 || reader.read_exact(&mut header).is_err() || &header[..4] != b"DDS " {
-        return false;
-    }
-    dds_fits(&header, reader, size)
+    dds_header(&mut reader, size).map(|(_, format)| format)
 }
 
-// Check the base image against the supported PCSX2 pixel formats. We only
-// need the dimensions, layout and byte count, even for a large mip chain.
-fn dds_fits(header: &[u8; 128], mut reader: impl Read, size: u64) -> bool {
+// Leave the stream positioned at the first pixel block, after any DX10 fields.
+fn dds_header(mut reader: impl Read, size: u64) -> Option<([u8; 128], ImageFormat)> {
+    let mut header = [0; 128];
+    reader.read_exact(&mut header).ok()?;
     let field = |i| u32::from_le_bytes(header[i..i + 4].try_into().unwrap());
     let width = u64::from(field(16));
     let height = u64::from(field(12));
-    if field(4) < 124
+    if &header[..4] != b"DDS "
+        || field(4) < 124
         || field(8) & 0x800000 != 0
         || !(1..32768).contains(&width)
         || !(1..32768).contains(&height)
     {
-        return false;
+        return None;
     }
-
     let mut offset = 128;
+    let mut format = ImageFormat::Other;
     let (block, bytes) = if field(80) & 4 == 0 {
         match field(88) {
             24 => (1, 3),
             32 => (1, 4),
-            _ => return false,
+            _ => return None,
         }
     } else {
         let bytes = match &header[84..88] {
@@ -451,20 +479,22 @@ fn dds_fits(header: &[u8; 128], mut reader: impl Read, size: u64) -> bool {
             b"DXT2" | b"DXT3" | b"DXT4" | b"DXT5" => 16,
             b"DX10" => {
                 let mut extra = [0; 20];
-                if reader.read_exact(&mut extra).is_err()
-                    || extra[4..8] != 3u32.to_le_bytes()
-                    || extra[12..16] != 1u32.to_le_bytes()
-                {
-                    return false;
+                reader.read_exact(&mut extra).ok()?;
+                if extra[4..8] != 3u32.to_le_bytes() || extra[12..16] != 1u32.to_le_bytes() {
+                    return None;
                 }
                 offset += 20;
                 match u32::from_le_bytes(extra[..4].try_into().unwrap()) {
-                    71 => 8,            // BC1
-                    74 | 77 | 98 => 16, // BC2, BC3, BC7
-                    _ => return false,
+                    71 => 8,
+                    74 | 77 => 16,
+                    98 => {
+                        format = ImageFormat::Bc7;
+                        16
+                    }
+                    _ => return None,
                 }
             }
-            _ => return false,
+            _ => return None,
         };
         (4, bytes)
     };
@@ -473,7 +503,7 @@ fn dds_fits(header: &[u8; 128], mut reader: impl Read, size: u64) -> bool {
     } else {
         width.div_ceil(block) * bytes
     };
-    pitch >= bytes && offset + pitch * height.div_ceil(block) <= size
+    (pitch >= bytes && offset + pitch * height.div_ceil(block) <= size).then_some((header, format))
 }
 
 fn visit_files(
@@ -536,6 +566,12 @@ pub(super) fn looks_like_pack(path: &Path) -> Result<bool, String> {
     let Ok(info) = metadata(path) else {
         return Ok(false);
     };
+    if info.is_file()
+        && matches!(extension_of(path).as_str(), "7z" | "zip")
+        && archives::candidate(path)?
+    {
+        return Ok(true);
+    }
     if info.is_dir() {
         // A game folder can also contain a texture pack. Keep the ordinary
         // folder drop and let the author select any enhancements separately.

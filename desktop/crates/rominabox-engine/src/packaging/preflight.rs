@@ -67,7 +67,10 @@ fn estimate(request: &ExportRequest, limit: u64) -> Result<bool, String> {
     // Allow for the menu, generated icons, notices, config and recipe
     // without rendering the design or preparing any artwork.
     budget.reserve(16 << 20, 0);
-    if crate::systems::find(&game.system).and_then(|s| s.automatic_firmware(&game.firmware)).is_some() {
+    if crate::systems::find(&game.system)
+        .and_then(|s| s.automatic_firmware(&game.firmware))
+        .is_some()
+    {
         budget.reserve(super::firmware::MAX_BYTES, 64);
     }
     for path in game
@@ -78,24 +81,34 @@ fn estimate(request: &ExportRequest, limit: u64) -> Result<bool, String> {
         budget.reserve(known_size(path, 0), path.as_os_str().len());
     }
 
-    if let Some(pack) = &game.enhancements.texture_pack {
-        // ZIPs stay intact. For loose packs, measure the files without
-        // opening or decoding each texture a second time.
+    for file in &game.enhancements.patch_files {
+        // The selected commands appear both on disk and in the update recipe.
+        budget.reserve_files((file.text.len() as u64).saturating_mul(2), 2, 128);
+    }
+    let merge = !game.enhancements.additional_texture_packs.is_empty();
+    for (pack, convert) in game.enhancements.packs() {
+        let adapter = crate::enhancements::for_game(&game.system, TARGET)?
+            .textures
+            .ok_or("This game doesn't support HD textures.")?;
+        let mut reserve = |file: &Path, name_bytes: usize| -> Result<(), String> {
+            if let Some((bytes, count)) = adapter.archive_size(file, merge, convert)? {
+                budget.reserve_files(bytes, count, 256);
+            } else {
+                budget.reserve(known_size(file, 0), name_bytes);
+            }
+            Ok(())
+        };
         if pack.is_dir() {
             for (name, path) in windows_pack::files(pack, pack)
                 .map_err(|_| "We couldn't check the size of the HD textures.")?
             {
-                budget.reserve(known_size(&path, 0), name.len() + 64);
+                reserve(&path, name.len() + 64)?;
             }
-        } else if let Some(adapter) = crate::enhancements::for_game(&game.system, TARGET)?
-            .textures
-            .filter(|adapter| adapter.converts(pack))
-        {
+        } else if adapter.converts(pack) {
             let plan = adapter.inspect(&game.rom, pack)?;
-            // Reserve room for the original ID, the serial and the content path.
             budget.reserve_files(plan.bytes, plan.count, 256);
         } else {
-            budget.reserve(known_size(pack, 0), 96);
+            reserve(pack, 96)?;
         }
     }
 

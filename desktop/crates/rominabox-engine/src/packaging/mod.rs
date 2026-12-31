@@ -628,7 +628,10 @@ where
         selected_core,
         &resources.join(shipped!(Remaps).0),
     )?;
-    enhancements::configure(request, selected_core, &profile, &resources)?;
+    let codes = enhancements::configure(request, selected_core, &profile, &resources)?;
+    if request.game.show_menu && resources.join(app_file!(MenuAssets)).join("quality.cfg").is_file() {
+        app_files::stage_editor(request, &app, &resources)?;
+    }
     if request.game.show_menu {
         crate::themes::prepare_sound_assets(
             &request.runtime_kit.join("sound-packs"),
@@ -692,6 +695,9 @@ where
         enhancements::stage(request, &profile, collected_content, &app, &content_directory, cancelled, progress)?
     };
     let rom_relative = Path::new("content").join(&collected_content.entrypoint);
+    if let Some(codes) = codes {
+        enhancements::stage_codes(&resources, selected_core, &rom_relative, codes)?;
+    }
     write_launch_plan(
         &resources.join(app_file!(Plan)),
         &identity,

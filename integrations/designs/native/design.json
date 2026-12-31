@@ -130,6 +130,21 @@
       }
     },
     {
+      "id": "quality",
+      "role": "quality",
+      "pageSize": 6,
+      "panel": "quality-panel",
+      "heading": "QUALITY",
+      "footer": "{back}  BACK",
+      "button": "quality",
+      "back": "BACK",
+      "from": "video",
+      "option": {
+        "label": "QUALITY",
+        "default": false
+      }
+    },
+    {
       "id": "shaders",
       "role": "shaders",
       "panel": "shaders-panel",

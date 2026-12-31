@@ -69,6 +69,7 @@ fn the_games_with_a_manifest_in_a_sandbox_of_ours_are_listed() {
                     game: gold,
                     icon: None,
                     app_present: false,
+                    editable: false,
                     running: false,
                     data: gold_data,
                 },
@@ -76,6 +77,7 @@ fn the_games_with_a_manifest_in_a_sandbox_of_ours_are_listed() {
                     game: sonic,
                     icon: Some(sonic_data.join("game-icon.png")),
                     app_present: true,
+                    editable: true,
                     running: false,
                     file_name: "Sonic 3 data.zip".into(),
                     data: sonic_data,
@@ -547,4 +549,161 @@ fn a_core_windows_cannot_load_is_refused_and_the_game_stays() {
     assert!(refused.as_ref().is_err_and(|message| message.contains("which Windows does not include")), "{refused:?}");
     assert_eq!(fs::read(&app).unwrap(), before);
     assert_eq!(save(&library, &sonic), "rings");
+}
+
+#[test]
+fn edit_installed_game_and_restore_its_settings_from_a_backup() {
+    use crate::enhancements::Setting;
+    for layout in LAYOUTS {
+        let root = Scratch::dir("rominabox-edit-options");
+        let library = Library::at(root.to_path_buf(), layout);
+        let game = manifest(SONIC, "Test game", "ps2", &app_path(&root, layout, "Game"));
+        let data = installed(&library, &game, "before", true);
+        let file = data.join("config/PCEE2/PCEE2.opt");
+        let original = data.join("applied/config/PCEE2/PCEE2.opt");
+        for path in [&file, &original] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(
+                path,
+                "# keep this\nunrelated = \"A\"\npcsx2_upscale_multiplier = \"6\"\n",
+            )
+            .unwrap();
+        }
+        let ini = data.join("config/ROM-in-a-Box/ini.cfg");
+        for path in [&ini, &data.join("applied/config/ROM-in-a-Box/ini.cfg")] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "EmuCore/EnableGameFixes = \"true\"\n").unwrap();
+        }
+        let doc = library.game_settings(SONIC).unwrap();
+        assert_eq!(doc.choices[&Setting::GameFixes], "true");
+        assert_eq!(doc.choices[&Setting::Resolution], "6");
+        let mut choices = doc.choices.clone();
+        choices.insert(Setting::Resolution, "3".into());
+        choices.insert(Setting::GameFixes, "false".into());
+        library
+            .save_game_settings(SONIC, &doc.revision, choices)
+            .unwrap();
+        assert!(library
+            .save_game_settings(SONIC, &doc.revision, doc.choices)
+            .is_err());
+        let next = library.game_settings(SONIC).unwrap();
+        assert_eq!(next.choices[&Setting::Resolution], "3");
+        assert_eq!(next.choices[&Setting::GameFixes], "false");
+        let request = data.join("edit.ribsettings");
+        let token = "0123456789abcdef0123456789abcdef";
+        fs::write(&request, format!("1\n{token}\n")).unwrap();
+        let session = library.editor_session(&request).unwrap();
+        let activity = session.hold_window().unwrap();
+        assert!(session.hold_window().is_err());
+        let observer = fs::File::open(data.join("edit-active")).unwrap();
+        assert!(matches!(
+            observer.try_lock_shared(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(activity);
+        observer.try_lock_shared().unwrap();
+        drop(observer);
+        assert_eq!(session.game.game.identity, SONIC);
+        assert!(library
+            .reply_to_editor(KNUCKLES, token, &session.settings.revision, None)
+            .is_err());
+        library
+            .reply_to_editor(
+                SONIC,
+                token,
+                &session.settings.revision,
+                Some(session.settings.defaults),
+            )
+            .unwrap();
+        let reply = fs::read_to_string(data.join("edit-reply.cfg")).unwrap();
+        assert!(reply.contains("pcsx2_upscale_multiplier = \"6\""));
+        assert!(!reply.contains("unrelated"));
+        assert!(reply.contains("EmuCore/EnableGameFixes = \"true\""));
+        fs::remove_file(&request).unwrap();
+        assert!(library
+            .reply_to_editor(SONIC, token, &session.settings.revision, None)
+            .is_err());
+        assert_eq!(
+            library.game_settings(SONIC).unwrap().choices[&Setting::Resolution],
+            "3"
+        );
+        assert_eq!(next.defaults[&Setting::Resolution], "6");
+        assert!(fs::read_to_string(&file)
+            .unwrap()
+            .starts_with("# keep this\nunrelated = \"A\"\n"));
+        let zip = root.join("backup.zip");
+        library.export(None, &zip).unwrap();
+        library
+            .save_game_settings(SONIC, &next.revision, next.defaults)
+            .unwrap();
+        assert_eq!(
+            library.game_settings(SONIC).unwrap().choices[&Setting::Resolution],
+            "6"
+        );
+        library.import_all(&zip).unwrap();
+        let restored = library.game_settings(SONIC).unwrap();
+        assert_eq!(restored.choices[&Setting::Resolution], "3");
+        assert_eq!(save(&library, &game), "before");
+        let mut invalid = restored.choices;
+        invalid.insert(Setting::Resolution, "42".into());
+        assert!(library
+            .save_game_settings(SONIC, &restored.revision, invalid)
+            .is_err());
+        assert_eq!(
+            library.game_settings(SONIC).unwrap().revision,
+            restored.revision
+        );
+    }
+}
+
+/// Use another process so an unexpected exit cannot run Rust destructors.
+#[test]
+fn closing_the_editor_process_releases_only_its_game() {
+    const CHILD: &str = "RIB_TEST_EDITOR_ROOT";
+    if let Some(dir) = std::env::var_os(CHILD) {
+        let library = Library::at(PathBuf::from(dir), Layout::of_host().unwrap());
+        let session = library
+            .editor_session(&library.data_dir(SONIC).join("edit.ribsettings"))
+            .unwrap();
+        let _window = session.hold_window().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        return;
+    }
+    let Some(layout) = Layout::of_host() else {
+        return;
+    };
+    let root = Scratch::dir("rominabox-editor-exit");
+    let library = Library::at(root.to_path_buf(), layout);
+    let game = manifest(SONIC, "Test", "ps2", &app_path(&root, layout, "Test"));
+    let data = installed(&library, &game, "saved", true);
+    let token = "1234567890abcdef1234567890abcdef";
+    fs::write(data.join("edit.ribsettings"), format!("1\n{token}\n")).unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .env(CHILD, root.as_os_str())
+        .args([
+            "--exact",
+            "game_library::tests::closing_the_editor_process_releases_only_its_game",
+        ])
+        .spawn()
+        .unwrap();
+    let marker = data.join("edit-active");
+    for _ in 0..500 {
+        if marker.exists() || child.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let observer = fs::File::open(&marker);
+    let locked = observer
+        .as_ref()
+        .is_ok_and(|f| matches!(f.try_lock_shared(), Err(fs::TryLockError::WouldBlock)));
+    let _ = child.kill();
+    let result = child.wait().unwrap();
+    assert!(
+        locked && !result.success(),
+        "the editor was active before termination"
+    );
+    observer.unwrap().try_lock_shared().unwrap();
+    assert!(!data.join("edit-reply.cfg").exists());
+    assert_eq!(save(&library, &game), "saved");
 }

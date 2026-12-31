@@ -189,3 +189,68 @@ fn import_verified_core_values_for_other_consoles() {
         assert_eq!(review.applied[0].control, Some(control), "{system}");
     }
 }
+
+#[test]
+fn scoped_imports_keep_other_groups_and_filter_extra_options() {
+    use rominabox_engine::enhancements::import::Request;
+    let review = |scope: &str, selection: serde_json::Value, edits: &str| {
+        let request: Request = from_value(json!({
+            "system":"ps2","target":"windows","scope":scope,"selection":selection,"edits":edits
+        }))
+        .unwrap();
+        to_value(request.review().unwrap()).unwrap()
+    };
+    let mixed = "[EmuCore/GS]\nupscale_multiplier=4\nfxaa=true\n[EmuCore/Speedhacks]\nEECycleRate=1\nfastCDVD=true";
+    let first = review("picture", json!({}), mixed);
+    assert_eq!(
+        first["imported"]["values"],
+        json!({"EmuCore/GS/upscale_multiplier":"4","EmuCore/GS/fxaa":"true"})
+    );
+    let second = review(
+        "compatibility",
+        json!({"imported":first["imported"]}),
+        &mixed.replace("multiplier=4", "multiplier=2"),
+    );
+    assert_eq!(second["applied"].as_array().unwrap().len(), 2);
+    assert!(second["applied"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c["group"] == "compatibility"));
+    assert_eq!(
+        second["imported"]["values"],
+        json!({"EmuCore/GS/upscale_multiplier":"4","EmuCore/GS/fxaa":"true","EmuCore/Speedhacks/EECycleRate":"1","EmuCore/Speedhacks/fastCDVD":"true"})
+    );
+}
+
+#[test]
+fn presets_expand_to_supported_choices_on_both_targets() {
+    for (system, ultra) in [
+        ("ps2", "6"),
+        ("dreamcast", "3840x2880"),
+        ("n64", "6"),
+        ("gamecube", "6"),
+    ] {
+        let query: Query =
+            from_value(json!({"system":system,"target":"windows","bothPlatforms":true})).unwrap();
+        let reply = to_value(query.check().unwrap()).unwrap();
+        let levels = reply["quality"].as_array().unwrap();
+        assert_eq!(levels.len(), 5, "{system}");
+        assert_eq!(levels[4]["choices"]["resolution"], ultra);
+        for level in levels {
+            for (key, value) in level["choices"].as_object().unwrap() {
+                let control = reply["controls"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|c| c["key"] == *key)
+                    .unwrap();
+                assert!(control["choices"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|pair| pair[0] == *value));
+            }
+        }
+    }
+}

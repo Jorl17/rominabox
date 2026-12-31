@@ -4,6 +4,8 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
+import type { PatchFile, PatchFormat, PatchGroups } from "./patchFiles";
+export { isPatchFile, pickPatches, type PatchFile } from "./patchFiles";
 import type { Controls } from "./controls";
 import type { Hotkeys, Refusal } from "./hotkeys";
 import { SHADER_EXTENSIONS, baseName } from "./shaderFiles";
@@ -21,24 +23,56 @@ export type GameInfo = {
   warnings: string[];
 };
 export type Picture = { path: string; url: string };
-type PatchGroups = { edition: string; groups: string[] };
+export type PackChoice = { path: string; convertBc7?: boolean };
 export type Enhancements = {
+  additionalTexturePacks?: PackChoice[];
+  patchFiles?: PatchFile[];
+  onlyPatchFiles?: boolean;
   gamePatches?: PatchGroups;
   choices: Record<string, string>;
   texturePack?: string;
+  convertBc7?: boolean;
   imported?: Imported;
 };
 type Adapter = "pcsx2" | "libretro";
+export const settingsSources = {
+  pcsx2: {
+    name: "PCSX2",
+    installation: true,
+    extension: "ini",
+    example: "[EmuCore/GS]\nupscale_multiplier = 4",
+    compatibility: "[EmuCore]\nEnableGameFixes = true",
+  },
+  libretro: {
+    name: "RetroArch",
+    installation: false,
+    extension: "opt",
+    example: undefined,
+    compatibility: undefined,
+  },
+} satisfies Record<
+  Adapter,
+  {
+    name: string;
+    installation: boolean;
+    extension: string;
+    example?: string;
+    compatibility?: string;
+  }
+>;
+export type ImportScope = "picture" | "compatibility";
 export type Imported = { adapter: Adapter; values: Record<string, string> };
 export type SettingsSource =
-  | { kind: "installation"; rom: string; folder?: string }
+  | { kind: "installation"; rom: string; folder?: string; edition?: string }
   | { kind: "file"; path: string };
 export type ImportRequest = Pick<OptionQuery, "system" | "target" | "rom"> & {
   selection: Enhancements;
+  scope?: ImportScope;
   source?: SettingsSource;
   edits?: string;
 };
 export type Review = {
+  patchFiles?: PatchFile[];
   imported: Imported;
   global: boolean;
   origin: "matched" | "legacy" | "selected" | "notFound" | "unknownDisc" | null;
@@ -49,6 +83,7 @@ export type Review = {
     patch?: string;
     control?: string;
     choice?: string;
+    group: GameOption["group"];
     overrides: boolean;
   }[];
   skipped: { key: string; reason: string }[];
@@ -57,13 +92,15 @@ export async function pickSettings(adapter: Adapter, directory = false) {
   const path = await open({
     multiple: false,
     directory,
-    title: directory ? "Choose your PCSX2 folder" : "Choose game settings",
+    title: directory
+      ? `Choose your ${settingsSources[adapter].name} folder`
+      : "Choose game settings",
     filters: directory
       ? undefined
       : [
           {
             name: "Game settings",
-            extensions: [adapter === "pcsx2" ? "ini" : "opt"],
+            extensions: [settingsSources[adapter].extension],
           },
         ],
   });
@@ -85,7 +122,16 @@ export function splitDrop(paths: string[]): Promise<Dropped> {
     "Couldn’t read these files.",
   );
 }
+export function extras(drop: Dropped) {
+  return [
+    ...(drop.texturePack ? [drop.texturePack] : []),
+    ...(drop.additionalTexturePacks ?? []),
+    ...(drop.patchFiles ?? []),
+  ];
+}
 export type Dropped = {
+  additionalTexturePacks?: string[];
+  patchFiles?: string[];
   firmware: string[];
   rom: string | null;
   added: string[];
@@ -112,19 +158,34 @@ export type GameOption = {
   choices: [string, string][];
   default: string;
 };
-export type Available = {
-  gamePatches?: PatchGroups;
-  matchedPatches?: Record<string, boolean>;
+type EditorOptions = {
+  edition?: string | null;
+  quality: {
+    name: string;
+    description: string;
+    choices: Record<string, string>;
+  }[];
   controls: GameOption[];
   settingsImport: Adapter | null;
+};
+export type Available = EditorOptions & {
+  patchFormat?: PatchFormat;
+  patchFiles?: PatchFile[];
+  defaultPatches?: string[];
+  patchControls?: Record<string, string>;
+  gamePatches?: PatchGroups;
+  matchedPatches?: Record<string, boolean>;
   intelMacsAvailable: boolean;
   textures: {
     acceptsZip: boolean;
+    accepts7z: boolean;
     images?: number;
+    hasBc7?: boolean;
     conversion?: { suffix: string; warning: string };
   } | null;
 };
 export type OptionQuery = {
+  patchFiles?: string[];
   rom?: string;
   readonly system: string;
   target: ExportTarget;
@@ -142,14 +203,13 @@ export function enhancements(request: OptionQuery): Promise<Available> {
   );
 }
 
-export async function pickTextures(directory: boolean, extensions: string[]) {
-  const path = await open({
-    multiple: false,
+export function pickTextures(directory: boolean, extensions: string[]) {
+  return open({
+    multiple: !directory,
     directory,
-    title: "Choose an HD texture pack",
+    title: "Choose HD texture packs",
     filters: directory ? undefined : [{ name: "Texture pack", extensions }],
   });
-  return typeof path === "string" ? path : null;
 }
 
 export type ExportRequest = {
@@ -758,6 +818,7 @@ export type DataGame = {
 export type InstalledGame = DataGame & {
   icon: string | null;
   appPresent: boolean;
+  editable?: boolean;
   running: boolean;
   /** The name we suggest for an export of its data alone, as in its menu. */
   fileName: string;
@@ -879,7 +940,24 @@ export function updateEngine(identity: string): Promise<void> {
     ? invoke("game_update_engine", { identity })
     : Promise.resolve();
 }
-/** Open the game `identity`, as a double click on its app does. */
+export type PlayerSettings = {
+  revision: string;
+  target: ExportTarget;
+  choices: Enhancements["choices"];
+  defaults: Enhancements["choices"];
+  options: EditorOptions;
+};
+export function gameSettings(identity: string): Promise<PlayerSettings> {
+  return invoke("game_settings", { identity });
+}
+export function saveGameSettings(
+  identity: string,
+  revision: string,
+  choices: Enhancements["choices"],
+): Promise<void> {
+  return invoke("save_game_settings", { identity, revision, choices });
+}
+
 export function playGame(identity: string): Promise<void> {
   return native ? invoke("game_play", { identity }) : Promise.resolve();
 }
