@@ -27,6 +27,7 @@
 #define MOVED_LEFT 2
 
 static uint16_t held;
+static bool holding_left;
 static struct menu_state menu;
 static settings_t settings;
 
@@ -46,7 +47,7 @@ settings_t *config_get_ptr(void) { return &settings; }
 static int32_t pad_button(unsigned port, uint16_t joykey)
 {
    (void)port;
-   return joykey != NO_BTN && joykey == held;
+   return joykey != NO_BTN && (joykey == held || (holding_left && joykey == MOVED_LEFT));
 }
 
 static int16_t pad_state(rarch_joypad_info_t *joypad_info, const struct retro_keybind *binds, unsigned port)
@@ -99,6 +100,21 @@ static input_bits_t read_with(uint16_t button)
    return bits;
 }
 
+/* Exercise the same three reads used by cores, including pressure-sensitive pads. */
+static int check_game_button(unsigned id, bool expected)
+{
+   bool single = input_driver_state_wrapper(0, RETRO_DEVICE_JOYPAD, 0, id) != 0;
+   bool mask = (input_driver_state_wrapper(0, RETRO_DEVICE_JOYPAD, 0,
+            RETRO_DEVICE_ID_JOYPAD_MASK) & (1u << id)) != 0;
+   bool pressure = input_driver_state_wrapper(0, RETRO_DEVICE_ANALOG,
+         RETRO_DEVICE_INDEX_ANALOG_BUTTON, id) != 0;
+   if (single == expected && mask == expected && pressure == expected)
+      return 0;
+   fprintf(stderr, "FAIL: game button %u expected %d, got single %d mask %d pressure %d\n",
+         id, expected, single, mask, pressure);
+   return 1;
+}
+
 int main(void)
 {
    int failures = 0;
@@ -145,6 +161,43 @@ int main(void)
       fprintf(stderr, "FAIL: in the menu, the button the game's Left was moved to is a button of the menu's pad%s\n",
             BIT256_GET(bits, RETRO_DEVICE_ID_JOYPAD_LEFT) ? ": Left" : "");
       ++failures;
+   }
+   /* Circle closes the menu. Hold it beyond the runloop's two flush frames.
+    * Repeat with Circle bound to another game button. */
+   settings.uints.input_remap_port_map[0][1] = MAX_USERS;
+   settings.floats.input_analog_sensitivity = 1.0f;
+   input_config_binds[0][RETRO_DEVICE_ID_JOYPAD_LEFT].attr |= RETRO_KEYBIND_VALID_BIT;
+   settings.uints.input_remap_ids[0][RETRO_DEVICE_ID_JOYPAD_LEFT] = RETRO_DEVICE_ID_JOYPAD_LEFT;
+   input_autoconf_binds[0][RETRO_DEVICE_ID_JOYPAD_A].joykey = 1;
+   for (i = 0; i < 2; i++)
+   {
+      unsigned frame;
+      unsigned id = i ? RETRO_DEVICE_ID_JOYPAD_X : RETRO_DEVICE_ID_JOYPAD_A;
+      settings.uints.input_remap_ids[0][id] = id;
+      input_config_binds[0][id].attr |= RETRO_KEYBIND_VALID_BIT;
+      input_config_binds[0][id].joykey = 1;
+      menu.flags = 0;
+      read_with(1);
+      failures += check_game_button(id, true);
+      menu.flags = MENU_ST_FLAG_ALIVE;
+      holding_left = true;
+      bits = read_with(1);
+      if (!BIT256_GET(bits, RETRO_DEVICE_ID_JOYPAD_A))
+         ++failures;
+      menu.flags = 0;
+      for (frame = 0; frame < 8; frame++)
+      {
+         menu.input_driver_flushing_input = frame < 2 ? 2 - frame : 0;
+         read_with(1);
+         failures += check_game_button(id, false);
+      }
+      failures += check_game_button(RETRO_DEVICE_ID_JOYPAD_LEFT, true);
+      holding_left = false;
+      read_with(NO_BTN);
+      failures += check_game_button(id, false);
+      read_with(1);
+      failures += check_game_button(id, true);
+      input_config_binds[0][id].joykey = 3;
    }
    if (!failures)
       printf("menu pad: in the menu a controller navigates by its profile; the game's controls move the game's buttons alone\n");
