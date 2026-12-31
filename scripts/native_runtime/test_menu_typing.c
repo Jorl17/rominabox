@@ -36,6 +36,7 @@ static settings_t settings;
 struct menu_state *menu_state_get_ptr(void) { return &menu; }
 bool menu_input_dialog_get_display_kb(void) { return false; }
 /* Whether the menu's text entry has the keyboard. */
+uint16_t rib_rmlui_resume_buttons(void) { return 0; }
 bool rib_rmlui_typing(void) { return typing; }
 /* Whether a hotkey that acts in the menu is bound to the key `code`. */
 bool rib_rmlui_menu_hotkey_key(unsigned code) { return code == bound; }

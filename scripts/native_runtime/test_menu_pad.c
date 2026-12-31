@@ -28,6 +28,8 @@
 
 static uint16_t held;
 static bool holding_left;
+static unsigned back = RETRO_DEVICE_ID_JOYPAD_A;
+uint16_t rib_rmlui_resume_buttons(void) { return 1u << back; }
 static struct menu_state menu;
 static settings_t settings;
 
@@ -168,11 +170,17 @@ int main(void)
    settings.floats.input_analog_sensitivity = 1.0f;
    input_config_binds[0][RETRO_DEVICE_ID_JOYPAD_LEFT].attr |= RETRO_KEYBIND_VALID_BIT;
    settings.uints.input_remap_ids[0][RETRO_DEVICE_ID_JOYPAD_LEFT] = RETRO_DEVICE_ID_JOYPAD_LEFT;
-   input_autoconf_binds[0][RETRO_DEVICE_ID_JOYPAD_A].joykey = 1;
-   for (i = 0; i < 2; i++)
+   for (i = 0; i < 3; i++)
    {
       unsigned frame;
       unsigned id = i ? RETRO_DEVICE_ID_JOYPAD_X : RETRO_DEVICE_ID_JOYPAD_A;
+      if (i == 2)
+      {
+         /* The player moved BACK from Circle to a shoulder button. */
+         input_autoconf_binds[0][back].joykey = NO_BTN;
+         back = RETRO_DEVICE_ID_JOYPAD_R;
+      }
+      input_autoconf_binds[0][back].joykey = 1;
       settings.uints.input_remap_ids[0][id] = id;
       input_config_binds[0][id].attr |= RETRO_KEYBIND_VALID_BIT;
       input_config_binds[0][id].joykey = 1;
@@ -182,7 +190,7 @@ int main(void)
       menu.flags = MENU_ST_FLAG_ALIVE;
       holding_left = true;
       bits = read_with(1);
-      if (!BIT256_GET(bits, RETRO_DEVICE_ID_JOYPAD_A))
+      if (!BIT256_GET(bits, back))
          ++failures;
       menu.flags = 0;
       for (frame = 0; frame < 8; frame++)
