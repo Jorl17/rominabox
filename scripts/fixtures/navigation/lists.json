@@ -105,7 +105,7 @@
       "focused": {
         "*": [
           "volume-level",
-          "brightness-level",
+          "game-settings",
           "none",
           "shaders"
         ]

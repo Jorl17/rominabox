@@ -28,6 +28,9 @@ const END: &str = "long-entry-label-end";
 
 /// The ids of the Options entries, in document order.
 fn entries(menu: &str) -> Vec<String> {
+    // VIDEO has rows of its own with the same button style.
+    let menu = menu.split_once("id=\"options-list\"").unwrap().1
+        .split_once("id=\"options-pager\"").unwrap().0;
     menu.match_indices("<button class=\"")
         .filter_map(|(at, _)| {
             let tag = &menu[at..at + menu[at..].find('>')?];

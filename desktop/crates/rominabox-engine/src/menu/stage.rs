@@ -239,8 +239,10 @@ fn entries(
     }
     // A screen we fill in the exporter is an entry when we filled it.
     entries.retain(|entry| {
-        manifest.screens.iter().all(|screen| screen.id != *entry || screen.rows.is_none())
-            || lists.iter().any(|list| list.screen.id == *entry)
+        !manifest.screens.iter().any(|screen| {
+            screen.id == *entry
+                && (screen.rows.is_some() || screen.role == Some(crate::menu::ScreenRole::Quality))
+        }) || lists.iter().any(|list| list.screen.id == *entry)
     });
     for list in lists {
         if list.screen.option_label.is_some() && !entries.contains(&list.screen.id) {
