@@ -353,6 +353,82 @@ describe("the Installed games section", () => {
     expect(container.textContent).toContain("Updated the engine of “Sonic 3”.");
   });
 
+  it.each(["engines", "cores"] as const)(
+    "blocks the builder and reports progress while updating all %s",
+    async (kind) => {
+      const api = await import("./bridge");
+      const finish: Array<() => void> = [];
+      const pending = () =>
+        new Promise<never>((_, reject) => {
+          finish.push(() => reject(new Error("Update failed")));
+        });
+      const update = vi.spyOn(
+        api,
+        kind === "cores" ? "updateCore" : "updateEngine",
+      );
+      update.mockImplementationOnce(pending).mockImplementationOnce(pending);
+      try {
+        engine.games.push(game("dddd", "Another game"));
+        await shown();
+        await click(await menuItem("Update every game", `Update all ${kind}`));
+        if (kind === "cores") await click(button("Update all cores"));
+        const dialog = () =>
+          document.querySelector<HTMLDialogElement>("dialog[open]");
+        expect(
+          dialog(),
+          "the update should open a modal dialog",
+        ).not.toBeNull();
+        expect(dialog()?.textContent).toContain(`Updating ${kind}`);
+        expect(dialog()?.textContent).toContain("Sonic 3");
+        const bar = () => dialog()!.querySelector("progress")!;
+        expect(bar().max).toBe(2);
+        expect(bar().value).toBe(0);
+        const cancel = new Event("cancel", { cancelable: true });
+        dialog()!.dispatchEvent(cancel);
+        expect(cancel.defaultPrevented).toBe(true);
+        await act(async () => finish.shift()!());
+        expect(dialog()?.textContent).toContain("Another game");
+        expect(bar().value).toBe(1);
+        await act(async () => finish.shift()!());
+        expect(dialog()).toBeNull();
+        expect(container.textContent).toContain("“Sonic 3”: Update failed");
+        expect(container.textContent).toContain(
+          "“Another game”: Update failed",
+        );
+        expect(update.mock.calls).toEqual([["aaaa"], ["dddd"]]);
+      } finally {
+        update.mockRestore();
+      }
+    },
+  );
+
+  it("can stop a batch after the current game without interrupting its update", async () => {
+    const api = await import("./bridge");
+    let finish!: () => void;
+    const update = vi.spyOn(api, "updateEngine").mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    try {
+      engine.games.push(game("dddd", "Another game"));
+      await shown();
+      await click(await menuItem("Update every game", "Update all engines"));
+      await click(button("Stop after this game"));
+      expect(document.querySelector("dialog[open]")).not.toBeNull();
+      await act(async () => finish());
+      expect(document.querySelector("dialog[open]")).toBeNull();
+      expect(update.mock.calls).toEqual([["aaaa"]]);
+      expect(container.textContent).toContain(
+        "Updated the engine of “Sonic 3”.",
+      );
+      expect(container.textContent).toContain("Stopped");
+    } finally {
+      update.mockRestore();
+    }
+  });
+
   it("updates the core of every installed game that is not open, once the player accepts the warning, and says what happened to each", async () => {
     await shown();
     await click(await menuItem("Update every game", "Update all cores"));
