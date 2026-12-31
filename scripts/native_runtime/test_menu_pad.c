@@ -28,6 +28,7 @@
 
 static uint16_t held;
 static bool holding_left;
+static unsigned controller;
 static unsigned back = RETRO_DEVICE_ID_JOYPAD_A;
 uint16_t rib_rmlui_resume_buttons(void) { return 1u << back; }
 static struct menu_state menu;
@@ -48,8 +49,7 @@ settings_t *config_get_ptr(void) { return &settings; }
  * they have none, from the profile. */
 static int32_t pad_button(unsigned port, uint16_t joykey)
 {
-   (void)port;
-   return joykey != NO_BTN && (joykey == held || (holding_left && joykey == MOVED_LEFT));
+   return port == controller && joykey != NO_BTN && (joykey == held || (holding_left && joykey == MOVED_LEFT));
 }
 
 static int16_t pad_state(rarch_joypad_info_t *joypad_info, const struct retro_keybind *binds, unsigned port)
@@ -66,7 +66,7 @@ static int16_t pad_state(rarch_joypad_info_t *joypad_info, const struct retro_ke
 }
 
 static int16_t pad_axis(unsigned port, uint32_t joyaxis) { (void)port; (void)joyaxis; return 0; }
-static bool pad_present(unsigned port) { return port == 0; }
+static bool pad_present(unsigned port) { return port == controller; }
 
 static input_device_driver_t pad = {
    .query_pad = pad_present, .button = pad_button, .state = pad_state, .axis = pad_axis, .ident = "holding" };
@@ -95,6 +95,7 @@ static input_bits_t read_with(uint16_t button)
    input->primary_joypad = &pad;
    /* As set by RetroArch when it starts (input_driver.c). */
    input->libretro_input_binds[0] = (const retro_keybind_set *)&input_config_binds[0];
+   input->libretro_input_binds[1] = (const retro_keybind_set *)&input_config_binds[1];
    memset(&input->frame_valid, 0, sizeof(input->frame_valid));
    memset(&bits, 0, sizeof(bits));
    held = button;
@@ -207,6 +208,26 @@ int main(void)
       failures += check_game_button(id, true);
       input_config_binds[0][id].joykey = 3;
    }
+   /* A second pad mapped to player one can operate Back even when
+    * RetroArch collects ordinary menu navigation from port zero alone. */
+   controller = 1;
+   settings.uints.input_max_users = 2;
+   settings.uints.input_joypad_index[1] = 1;
+   memcpy(input_autoconf_binds[1], input_autoconf_binds[0], sizeof(input_autoconf_binds[1]));
+   settings.uints.input_libretro_device[1] = RETRO_DEVICE_JOYPAD;
+   settings.uints.input_remap_port_map[0][1] = 1;
+   settings.uints.input_remap_port_map[0][2] = MAX_USERS;
+   settings.uints.input_remap_ids[1][back] = back;
+   memcpy(input_config_binds[1], input_config_binds[0], sizeof(input_config_binds[1]));
+   input_config_binds[1][back].attr |= RETRO_KEYBIND_VALID_BIT;
+   menu.flags = MENU_ST_FLAG_ALIVE;
+   read_with(1);
+   menu.flags = 0;
+   read_with(1);
+   failures += check_game_button(back, false);
+   read_with(NO_BTN);
+   read_with(1);
+   failures += check_game_button(back, true);
    if (!failures)
       printf("menu pad: in the menu a controller navigates by its profile; the game's controls move the game's buttons alone\n");
    return failures ? 1 : 0;
