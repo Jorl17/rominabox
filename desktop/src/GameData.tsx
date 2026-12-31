@@ -18,6 +18,9 @@ import {
   ResetGame,
   UninstallGame,
   UpdateAllCores,
+  UpdateProgress,
+  type BatchProgress,
+  type UpdateKind,
   UpdateCoreGame,
 } from "./GameDataDialogs";
 import { Help, IconButton, Tip } from "./Help";
@@ -36,6 +39,11 @@ type Asking =
 
 /** What we say under the buttons after the last action. */
 type Said = { text: string; failed: boolean };
+
+const updates = {
+  cores: { command: "updateCore", done: "Updated the core of" },
+  engines: { command: "updateEngine", done: "Updated the engine of" },
+} as const;
 
 const counted = (count: number) => `${count} ${count === 1 ? "game" : "games"}`;
 
@@ -69,6 +77,7 @@ export function GameData({ onBack }: { onBack: () => void }) {
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [asking, setAsking] = useState<Asking | null>(null);
   const [said, setSaid] = useState<Said | null>(null);
+  const [progress, setProgress] = useState<BatchProgress | null>(null);
   const [busy, setBusy] = useState(false);
 
   // While the section is open we hide the builder's steps beneath it.
@@ -172,39 +181,54 @@ export function GameData({ onBack }: { onBack: () => void }) {
       .catch((error) => setSaid({ text: String(error), failed: true }));
   }
 
-  function updateEngine(game: bridge.InstalledGame) {
-    void act(async () => {
-      await bridge.updateEngine(game.identity);
-      return `Updated the engine of ${quoted(game.title)}.`;
-    });
-  }
-
-  /** Run `update` for every installed game that is not open, one after
-   * the other, and say what happened to each. `update` returns "current"
-   * for a game that needed nothing. */
-  function updateEvery(
-    update: (identity: string) => Promise<unknown>,
-    done: string,
-  ) {
+  function updateGames(batch: bridge.InstalledGame[], kind: UpdateKind) {
+    const { command, done } = updates[kind];
+    const total = batch.filter((game) => !game.running).length;
+    let stopped = false;
+    const stop = () => {
+      stopped = true;
+    };
     void act(async () => {
       const lines: string[] = [];
-      for (const game of installed) {
-        if (game.running) {
-          lines.push(`${quoted(game.title)} is open, so we left it.`);
-          continue;
+      let completed = 0;
+      let failed = false;
+      setSaid(null);
+      const cores =
+        kind === "cores" && total > 1 ? await bridge.beginCoreUpdates() : null;
+      try {
+        for (const game of batch) {
+          if (stopped) {
+            lines.push("Stopped after " + counted(completed) + ".");
+            break;
+          }
+          if (game.running) {
+            lines.push(quoted(game.title) + " is open, so we left it.");
+            continue;
+          }
+          setProgress({ kind, title: game.title, completed, total, stop });
+          try {
+            const result = cores
+              ? await bridge.updateCore(game.identity, cores.rid)
+              : await bridge[command](game.identity);
+            lines.push(
+              result === "current"
+                ? quoted(game.title) + " already has the newest core."
+                : done + " " + quoted(game.title) + ".",
+            );
+          } catch (reason) {
+            failed = true;
+            const message =
+              reason instanceof Error ? reason.message : String(reason);
+            lines.push(quoted(game.title) + ": " + message);
+          }
+          completed++;
         }
-        try {
-          const result = await update(game.identity);
-          lines.push(
-            result === "current"
-              ? `${quoted(game.title)} already has the newest core.`
-              : `${done} ${quoted(game.title)}.`,
-          );
-        } catch (reason) {
-          lines.push(`${quoted(game.title)}: ${String(reason)}`);
-        }
+        setSaid({ text: lines.join("\n"), failed });
+        return null;
+      } finally {
+        setProgress(null);
+        await cores?.close();
       }
-      return lines.join("\n");
     });
   }
   const everyChosen = listed.length > 0 && chosen.size === listed.length;
@@ -263,8 +287,7 @@ export function GameData({ onBack }: { onBack: () => void }) {
                   "Update the ROM-in-a-Box engine of every game for the latest features.",
                 icon: <Cpu size={18} />,
                 disabled: busy || installed.length === 0,
-                onSelect: () =>
-                  updateEvery(bridge.updateEngine, "Updated the engine of"),
+                onSelect: () => updateGames(installed, "engines"),
               },
             ]}
           />
@@ -425,7 +448,7 @@ export function GameData({ onBack }: { onBack: () => void }) {
                                 : "Update the ROM-in-a-Box engine for the latest features.",
                               icon: <Cpu size={18} />,
                               disabled: busy || game.running,
-                              onSelect: () => updateEngine(game),
+                              onSelect: () => updateGames([game], "engines"),
                             },
                             "separator",
                             {
@@ -458,6 +481,7 @@ export function GameData({ onBack }: { onBack: () => void }) {
           </tbody>
         </table>
       )}
+      {progress && <UpdateProgress {...progress} />}
       {asking?.kind === "one" && (
         <ImportOne
           zip={asking.zip}
@@ -516,7 +540,7 @@ export function GameData({ onBack }: { onBack: () => void }) {
           close={() => setAsking(null)}
           confirm={() => {
             setAsking(null);
-            updateEvery(bridge.updateCore, "Updated the core of");
+            updateGames(installed, "cores");
           }}
         />
       )}
@@ -526,12 +550,7 @@ export function GameData({ onBack }: { onBack: () => void }) {
           close={() => setAsking(null)}
           confirm={() => {
             setAsking(null);
-            void act(async () => {
-              const done = await bridge.updateCore(asking.game.identity);
-              return done === "updated"
-                ? `Updated the core of ${quoted(asking.game.title)}.`
-                : `${quoted(asking.game.title)} already has the newest core.`;
-            });
+            updateGames([asking.game], "cores");
           }}
         />
       )}

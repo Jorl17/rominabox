@@ -872,14 +872,7 @@ export function resetGameData(identity: string): Promise<void> {
 export function uninstallGame(identity: string): Promise<void> {
   return native ? invoke("game_uninstall", { identity }) : Promise.resolve();
 }
-/** What an update of a game's core did. */
-export type CoreUpdate = "updated" | "current";
-/** Put the newest nightly of its core into the game `identity`. */
-export function updateCore(identity: string): Promise<CoreUpdate> {
-  return native
-    ? invoke("game_update_core", { identity })
-    : Promise.resolve("current");
-}
+export { beginCoreUpdates, updateCore, type CoreUpdate } from "./coreUpdates";
 /** Build the game `identity` again from its recipe with the builder's engine. */
 export function updateEngine(identity: string): Promise<void> {
   return native

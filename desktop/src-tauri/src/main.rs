@@ -443,8 +443,30 @@ async fn game_play(identity: String) -> Result<(), String> {
     with_library(move |library| library.play(&identity)).await
 }
 
+struct CoreBatch(Mutex<game_library::CoreUpdates>);
+impl tauri::Resource for CoreBatch {}
+
 #[tauri::command]
-async fn game_update_core(app: tauri::AppHandle, identity: String) -> Result<game_library::CoreUpdate, String> {
+fn game_begin_core_updates(webview: tauri::Webview) -> Result<tauri::ResourceId, String> {
+    let app = webview.app_handle();
+    let updates = builder::core_updates(&resource(app, "runtime")?, &places(app))?;
+    Ok(webview.resources_table().add(CoreBatch(Mutex::new(updates))))
+}
+
+#[tauri::command]
+async fn game_update_core(
+    app: tauri::AppHandle,
+    webview: tauri::Webview,
+    identity: String,
+    batch: Option<tauri::ResourceId>,
+) -> Result<game_library::CoreUpdate, String> {
+    if let Some(id) = batch {
+        let updates = webview.resources_table().get::<CoreBatch>(id).map_err(|e| e.to_string())?;
+        return with_library(move |library| {
+            let mut batch = updates.0.lock().map_err(|e| e.to_string())?;
+            batch.update(&library, &identity, &rominabox_engine::cores::UreqTransport)
+        }).await;
+    }
     let kit = resource(&app, "runtime")?;
     let places = places(&app);
     with_library(move |library| builder::update_core(&library, &identity, &kit, &places)).await
@@ -667,6 +689,7 @@ fn main() {
             game_data_reset,
             game_uninstall,
             game_play,
+            game_begin_core_updates,
             game_update_core,
             game_update_engine,
             updates::builder_update_check,

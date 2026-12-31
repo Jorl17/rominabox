@@ -547,6 +547,12 @@ mod tests {
     }
 }
 
+/// Prepare a single update operation across one or more games.
+pub fn core_updates(kit: &Path, places: &Places) -> Result<crate::game_library::CoreUpdates, String> {
+    let target = Target::host().ok_or("We update games only on Windows and on a Mac.")?;
+    Ok(crate::game_library::CoreUpdates::new(kit, &places.core_cache(target)?))
+}
+
 /// Update a game with the same core we would use in a new export.
 pub fn update_core(
     library: &crate::game_library::Library,
@@ -554,6 +560,5 @@ pub fn update_core(
     kit: &Path,
     places: &Places,
 ) -> Result<crate::game_library::CoreUpdate, String> {
-    let target = Target::host().ok_or("We update games only on Windows and on a Mac.")?;
-    library.update_core(identity, kit, &places.core_cache(target)?, &crate::cores::UreqTransport)
+    core_updates(kit, places)?.update(library, identity, &crate::cores::UreqTransport)
 }

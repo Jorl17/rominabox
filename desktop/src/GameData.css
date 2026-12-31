@@ -191,3 +191,27 @@ body.game-data-open .app-shell > main {
   justify-content: flex-end;
   gap: 8px;
 }
+
+.game-update.pop-up {
+  width: min(360px, 90vw);
+  color: var(--ink);
+  margin: auto;
+}
+.game-update::backdrop {
+  background: color-mix(in srgb, var(--ink) 28%, transparent);
+}
+.game-update h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.game-update .export-progress span {
+  overflow-wrap: anywhere;
+}
+.game-update .export-progress b {
+  white-space: nowrap;
+}
+.game-update .export-progress progress {
+  --wash: color-mix(in srgb, var(--ink) 16%, var(--paper));
+  display: block;
+}

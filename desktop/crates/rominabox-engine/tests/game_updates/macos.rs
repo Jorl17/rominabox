@@ -277,12 +277,25 @@ fn core_updates_check_each_source_once_before_copying_apps() {
     let root = workspace();
     let (library, app, identity, kit) = installed_game(&root);
     let mirror = Mirror { parent: app.clone(), checks: Default::default(), staged: Default::default() };
-    let update = || library.update_core(&identity, &kit, &cache(&root), &mirror);
-    assert_eq!(update(), Ok(CoreUpdate::Current));
+    let mut batch = rominabox_engine::game_library::CoreUpdates::new(&kit, &cache(&root));
+    // Export both games with the exact same library. Recompiling the fixture
+    // under another path produces a different Mach-O install name.
+    let mut other = super::export_request_from(&root, kit.clone());
+    other.game.title = "Another game".into();
+    let other_identity = "1b2c3d4e5f60718293a4b5c6";
+    other.identity = Some(other_identity.into());
+    other.core_cache = Some(cache(&root));
+    let made = rominabox_engine::packaging::export_game_fetching(
+        &other, &AtomicBool::new(false), |_| {}, &Offline,
+    ).unwrap();
+    install(&library, &made.app_path, other_identity, "second save");
+    assert_eq!(batch.update(&library, &identity, &mirror), Ok(CoreUpdate::Current));
     let first = mirror.checks.borrow().len();
     assert!(first > 0);
-    assert_eq!(update(), Ok(CoreUpdate::Current));
+    assert_eq!(batch.update(&library, other_identity, &mirror), Ok(CoreUpdate::Current));
     assert_eq!((mirror.staged.borrow().len(), mirror.checks.borrow().len()), (0, first),
         "no .app staging before comparison, and one lookup per source in the batch");
     assert!(left_work(&app).is_empty());
+    assert_eq!(library.update_core(&identity, &kit, &cache(&root), &mirror), Ok(CoreUpdate::Current));
+    assert_eq!(mirror.checks.borrow().len(), first * 2, "a new operation checks again");
 }

@@ -399,7 +399,15 @@ describe("the Installed games section", () => {
         expect(container.textContent).toContain(
           "“Another game”: Update failed",
         );
-        expect(update.mock.calls).toEqual([["aaaa"], ["dddd"]]);
+        expect(update.mock.calls).toEqual(
+          kind === "cores"
+            ? [
+                ["aaaa", 7],
+                ["dddd", 7],
+              ]
+            : [["aaaa"], ["dddd"]],
+        );
+        if (kind === "cores") expect(asked("endCoreUpdates")).toEqual([[]]);
       } finally {
         update.mockRestore();
       }

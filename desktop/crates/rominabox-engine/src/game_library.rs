@@ -538,7 +538,7 @@ fn running(_app: &Path) -> bool {
 }
 
 mod update;
-pub use update::CoreUpdate;
+pub use update::{CoreUpdate, CoreUpdates};
 
 /// A stand-in for the app of the game `identity` at `app`, for tests, with
 /// what `Layout::is_app_of` reads: on a Mac a bundle with the game's bundle

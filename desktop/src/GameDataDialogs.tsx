@@ -1,4 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { LoaderCircle } from "lucide-react";
 import * as bridge from "./bridge";
 
 /** A pop-up with a button labelled `keep`, which closes it, and one labelled
@@ -312,5 +319,75 @@ export function UninstallGame({
         settings.
       </p>
     </Confirm>
+  );
+}
+
+export type UpdateKind = "cores" | "engines";
+export type BatchProgress = {
+  kind: UpdateKind;
+  title: string;
+  completed: number;
+  total: number;
+  stop: () => void;
+};
+
+/** Keep the rest of the window inert while game files are being replaced. */
+export function UpdateProgress({
+  kind,
+  title,
+  completed,
+  total,
+  stop,
+}: BatchProgress) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [stopping, setStopping] = useState(false);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    if (dialog.showModal) dialog.showModal();
+    else dialog.setAttribute("open", "");
+    return () => dialog.close?.();
+  }, []);
+  const heading = total === 1 ? kind.slice(0, -1) : kind;
+  return (
+    <dialog
+      ref={ref}
+      className="pop-up game-update"
+      aria-labelledby="game-update-title"
+      aria-modal="true"
+      onCancel={(event) => event.preventDefault()}
+    >
+      <h2 id="game-update-title">
+        <LoaderCircle size={18} className="spin" aria-hidden="true" />
+        Updating {heading}
+      </h2>
+      <div className="export-progress" role="status" aria-atomic="true">
+        <div>
+          <span>{title}</span>
+          {total > 1 && (
+            <b>
+              {completed + 1} of {total}
+            </b>
+          )}
+        </div>
+        <progress
+          aria-label="Games processed"
+          value={total > 1 ? completed : undefined}
+          max={total}
+        />
+        {completed + 1 < total && (
+          <button
+            type="button"
+            className="text-button"
+            disabled={stopping}
+            onClick={() => {
+              stop();
+              setStopping(true);
+            }}
+          >
+            {stopping ? "Stopping after this game…" : "Stop after this game"}
+          </button>
+        )}
+      </div>
+    </dialog>
   );
 }

@@ -112,7 +112,7 @@ impl Packager for WindowsPackager {
         // We checked the player and the launcher when we built them, but a
         // core comes from a download, so we check it here.
         self.core = core.to_path_buf();
-        check_core(core)
+        check_core(core).map(drop)
     }
 
     fn install_launcher(&mut self, runtime_kit: &Path) -> Result<(), ExportError> {
@@ -194,7 +194,8 @@ fn spoken(names: &[String]) -> String {
 
 /// Refuse a Windows core that needs a library Windows does not have, with
 /// which the game would fail when the core loads.
-pub(crate) fn check_core(core: &Path) -> Result<(), ExportError> {
+/// Return the checked bytes so an updater can compare exactly the image it validated.
+pub(crate) fn check_core(core: &Path) -> Result<Vec<u8>, ExportError> {
     let image = fs::read(core).map_err(|error| ExportError::io(ErrorStage::Dependencies, core, error))?;
     let imported = crate::portable_executable::imports(&image).map_err(|message| {
         ExportError::new(ErrorStage::Dependencies, format!("{}: {message}", core.display()))
@@ -208,7 +209,7 @@ pub(crate) fn check_core(core: &Path) -> Result<(), ExportError> {
         })
         .collect();
     if foreign.is_empty() {
-        Ok(())
+        Ok(image)
     } else {
         Err(ExportError::new(
             ErrorStage::CoreLibraries,

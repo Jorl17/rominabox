@@ -6,15 +6,16 @@
 use super::{Layout, Library};
 use crate::cores::Transport;
 use crate::packaging::{
-    check_windows_core, copy_tree, rebuild_game, finish_macos_core, macos_app_targets, pack_windows_game, recipe,
-    resolve_cached, seal_macos_app, unpack_windows_game, ExportRequest, ExportTarget, UnpackedWindowsGame,
+    check_windows_core, copy_tree, finish_macos_core, macos_app_targets, rebuild_game, recipe, windows_pack,
+    resolve_cached, seal_macos_app, unpack_windows_game, ExportRequest, ExportTarget,
 };
 use crate::target::Target;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::collections::BTreeMap;
+use crate::launch_contract::core_file;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The result of an update of a core.
@@ -36,11 +37,17 @@ pub(crate) struct GameCore {
 }
 
 impl GameCore {
-    /// The core of the game whose files are in `resources`, for `target`. We
+    /// The core the game manifest names for this target. We
     /// refuse a game made with another core than the one its console now
     /// uses: that is a change of core, which an update of the engine makes.
-    fn read(resources: &Path, target: Target) -> Result<Self, String> {
-        let manifest = game_manifest(resources)?;
+    fn read(manifest: serde_json::Value, target: Target) -> Result<Self, String> {
+        let file = match target {
+            Target::WindowsX86_64 => core_file!(Windows),
+            Target::MacosArm64 | Target::MacosX86_64 => core_file!(Macos),
+        };
+        if manifest["core"] != file {
+            return Err("The game names an unexpected core file.".into());
+        }
         let field = |name: &str| manifest[name].as_str().unwrap_or_default().to_string();
         let system = crate::systems::find(&field("system"))
             .ok_or_else(|| format!("We do not know the console of this game, {}.", field("system")))?;
@@ -53,7 +60,7 @@ impl GameCore {
                 system.name
             ));
         }
-        Ok(Self { file: field("core"), core, system_name: &system.name })
+        Ok(Self { file: file.into(), core, system_name: &system.name })
     }
 }
 
@@ -108,84 +115,22 @@ impl Drop for Work {
     }
 }
 
-/// A copy of a game's app in a work folder, where we change its files.
-enum Opened {
-    /// A Windows game unpacked into `folder`, with what we pack it with.
-    Windows { folder: PathBuf, unpacked: UnpackedWindowsGame },
-    /// A copy of a Mac app.
-    Macos { app: PathBuf },
+fn stage_mac_app(app: &Path, work: &Work) -> Result<PathBuf, String> {
+    let copy = work.path.join(app.file_name().ok_or_else(|| format!("{} has no name.", app.display()))?);
+    copy_tree(app, &copy).map_err(|error| error.message)?;
+    Ok(copy)
 }
 
-impl Opened {
-    fn open(layout: Layout, app: &Path, work: &Work) -> Result<Self, String> {
-        match layout {
-            Layout::Windows => {
-                let folder = work.path.join("game");
-                fs::create_dir(&folder).map_err(|error| format!("We could not create {}: {error}", folder.display()))?;
-                let unpacked =
-                    unpack_windows_game(app, &folder).map_err(|error| format!("We could not read the game: {error}"))?;
-                Ok(Self::Windows { folder, unpacked })
-            }
-            Layout::Macos => {
-                let copy = work.path.join(app.file_name().ok_or_else(|| format!("{} has no name.", app.display()))?);
-                copy_tree(app, &copy).map_err(|error| error.message)?;
-                Ok(Self::Macos { app: copy })
-            }
+/// Engine updates need the full recipe and assets. Core checks use only the manifest.
+fn stage_resources(layout: Layout, app: &Path, work: &Work) -> Result<PathBuf, String> {
+    match layout {
+        Layout::Windows => {
+            let folder = work.path.join("game");
+            fs::create_dir(&folder).map_err(|error| format!("We could not create {}: {error}", folder.display()))?;
+            unpack_windows_game(app, &folder).map_err(|error| format!("We could not read the game: {error}"))?;
+            Ok(folder.join("Resources"))
         }
-    }
-
-    fn resources(&self) -> PathBuf {
-        match self {
-            Self::Windows { folder, .. } => folder.join("Resources"),
-            Self::Macos { app } => app.join("Contents/Resources"),
-        }
-    }
-
-    /// Every target the game runs on, the platform's first.
-    fn targets(&self) -> Result<Vec<Target>, String> {
-        match self {
-            Self::Windows { .. } => Ok(vec![Target::WindowsX86_64]),
-            Self::Macos { app } => macos_app_targets(app).map_err(|error| error.message),
-        }
-    }
-
-    /// The core from `builds`, one for each target of the game, as we would
-    /// put it into the game. We refuse a core the game could not load.
-    fn finished_core(&self, builds: &[(Target, PathBuf)], work: &Work, core: &GameCore) -> Result<PathBuf, String> {
-        match (self, builds) {
-            (Self::Windows { .. }, [(_, only)]) => {
-                check_windows_core(only).map_err(|error| error.message)?;
-                Ok(only.clone())
-            }
-            (Self::Windows { .. }, _) => Err("A Windows game has one core.".to_string()),
-            (Self::Macos { app }, _) => {
-                // The signature of code outside the player is named after its file.
-                let name = Path::new(&core.file).file_name().ok_or("The game names no file for its core.")?;
-                let finished = work.path.join(name);
-                finish_macos_core(builds, &finished, app, core.system_name).map_err(|error| error.message)?;
-                Ok(finished)
-            }
-        }
-    }
-
-    /// Put this copy, with the files we changed, in place of `app`, the game
-    /// `identity`.
-    fn close(self, app: &Path, work: &Work, identity: &str, kit: &Path) -> Result<(), String> {
-        match self {
-            Self::Windows { folder, unpacked } => {
-                let program = work.path.join("game.exe");
-                pack_windows_game(&folder, &unpacked.launcher, &unpacked.runtime, &program, &AtomicBool::new(false))
-                    .map_err(|error| error.message)?;
-                work.replace(&program, app)
-            }
-            Self::Macos { app: copy } => {
-                // We sign the app with the sandbox its recipe gives, as its export did.
-                let recipe = own_recipe(&copy.join("Contents/Resources"), identity)?;
-                let request = rebuild_request(recipe, ExportTarget::Macos, work, kit, None, None);
-                seal_macos_app(&copy, &request, identity).map_err(|error| error.message)?;
-                work.replace(&copy, app)
-            }
-        }
+        Layout::Macos => Ok(stage_mac_app(app, work)?.join("Contents/Resources")),
     }
 }
 
@@ -222,17 +167,70 @@ fn rebuild_request(
 }
 
 fn digest(path: &Path) -> Result<[u8; 32], String> {
-    let bytes = fs::read(path).map_err(|error| format!("We could not read {}: {error}", path.display()))?;
-    Ok(Sha256::digest(bytes).into())
+    let failed = |error| format!("We could not read {}: {error}", path.display());
+    let mut file = fs::File::open(path).map_err(failed)?;
+    let mut hash = Sha256::new();
+    std::io::copy(&mut file, &mut hash).map_err(failed)?;
+    Ok(hash.finalize().into())
 }
 
 fn copy(from: &Path, to: &Path) -> Result<(), String> {
     fs::copy(from, to).map(drop).map_err(|error| format!("We could not copy {} to {}: {error}", from.display(), to.display()))
 }
 
+/// One update operation. Each component and architecture is checked once.
+/// Dropping the batch discards the results, including any network failures.
+pub struct CoreUpdates {
+    kit: PathBuf,
+    cache: PathBuf,
+    sources: BTreeMap<(String, Target), Result<PathBuf, String>>,
+    checked: BTreeMap<PathBuf, [u8; 32]>,
+}
+
+impl CoreUpdates {
+    pub fn new(kit: &Path, cache: &Path) -> Self {
+        Self {
+            kit: kit.to_owned(),
+            cache: cache.to_owned(),
+            sources: BTreeMap::new(),
+            checked: BTreeMap::new(),
+        }
+    }
+
+    /// Check or update one game, retaining source checks for the next game.
+    pub fn update(&mut self, library: &Library, identity: &str, transport: &dyn Transport) -> Result<CoreUpdate, String> {
+        let own = Target::host().ok_or("We update games only on Windows and on a Mac.")?;
+        let sources = &mut self.sources;
+        let kit = &self.kit;
+        let cache = &self.cache;
+        library.apply_core(identity, kit, cache, &mut self.checked, |core, targets| {
+            targets.iter().map(|&target| {
+                let key = (core.core.component.clone(), target);
+                let result = sources.entry(key).or_insert_with(|| {
+                    let artifact = core.core.artifact_for(target).ok_or_else(|| format!("We have no {target} core."))?;
+                    let cache = crate::export_cores::cache_for(cache, own, target)?;
+                    let cache = crate::cores::release::prepare(
+                        &core.core.component, target, Some(&cache), kit, None, transport, || {},
+                    )?.unwrap_or(cache);
+                    let relative = Path::new("cores").join(artifact);
+                    let wanted = crate::export_cores::Wanted {
+                        component: &core.core.component,
+                        platform: target,
+                        cache: &cache,
+                        present: resolve_cached(kit, Some(&cache), &relative).is_file(),
+                    };
+                    crate::export_cores::prepare(&[wanted], transport, |_| {})
+                        .map_err(|_| "We could not download the core. Try again later.".to_owned())?;
+                    Ok(resolve_cached(kit, Some(&cache), &relative))
+                });
+                result.clone().map(|path| (target, path))
+            }).collect()
+        })
+    }
+}
+
 impl Library {
-    /// Update the installed core from its pinned release, local build or nightly
-    /// in the cache for this computer. Use the same files as a new export.
+    /// Update one installed game with the core a new export would use.
     pub fn update_core(
         &self,
         identity: &str,
@@ -240,40 +238,10 @@ impl Library {
         cache: &Path,
         transport: &dyn Transport,
     ) -> Result<CoreUpdate, String> {
-        let own = Target::host().ok_or("We update games only on Windows and on a Mac.")?;
-        self.change_core(identity, kit, cache, |core, targets| {
-            let artifacts = targets
-                .iter()
-                .map(|&target| {
-                    let artifact = core.core.artifact_for(target).ok_or_else(|| format!("We have no {target} core."))?;
-                    let cache = crate::export_cores::cache_for(cache, own, target)?;
-                    let cache = crate::cores::release::prepare(
-                        &core.core.component, target, Some(&cache), kit, None, transport, || {},
-                    )?.unwrap_or(cache);
-                    Ok((target, Path::new("cores").join(artifact), cache))
-                })
-                .collect::<Result<Vec<_>, String>>()?;
-            let wanted: Vec<_> = artifacts
-                .iter()
-                .map(|(target, relative, cache)| crate::export_cores::Wanted {
-                    component: &core.core.component,
-                    platform: *target,
-                    cache,
-                    present: resolve_cached(kit, Some(cache), relative).is_file(),
-                })
-                .collect();
-            crate::export_cores::prepare(&wanted, transport, |_| {})
-                .map_err(|_| "We could not download the core. Try again later.".to_string())?;
-            Ok(artifacts
-                .iter()
-                .map(|(target, relative, cache)| (*target, resolve_cached(kit, Some(cache), relative)))
-                .collect())
-        })
+        CoreUpdates::new(kit, cache).update(self, identity, transport)
     }
 
-    /// Put the core `newest` gives for the game `identity` into the game,
-    /// when it differs from the core the game has. `newest` gives a file for
-    /// each target of the game.
+    #[cfg(test)]
     pub(crate) fn change_core(
         &self,
         identity: &str,
@@ -281,27 +249,76 @@ impl Library {
         cache: &Path,
         newest: impl FnOnce(&GameCore, &[Target]) -> Result<Vec<(Target, PathBuf)>, String>,
     ) -> Result<CoreUpdate, String> {
+        self.apply_core(identity, kit, cache, &mut BTreeMap::new(), newest)
+    }
+
+    /// Put the core `newest` gives for the game `identity` into the game,
+    /// when it differs from the core the game has. `newest` gives a file for
+    /// each target of the game.
+    fn apply_core(
+        &self,
+        identity: &str,
+        kit: &Path,
+        cache: &Path,
+        checked: &mut BTreeMap<PathBuf, [u8; 32]>,
+        newest: impl FnOnce(&GameCore, &[Target]) -> Result<Vec<(Target, PathBuf)>, String>,
+    ) -> Result<CoreUpdate, String> {
         let (app, _guard) = self.app_to_change(identity, "update")?;
-        let work = Work::beside(&app)?;
-        let opened = Opened::open(self.layout, &app, &work)?;
-        let resources = opened.resources();
-        let targets = opened.targets()?;
-        let core = GameCore::read(&resources, *targets.first().ok_or("The game runs on no computer we know.")?)?;
+        let mut pack = match self.layout {
+            Layout::Windows => Some(windows_pack::open_pack(&app).map_err(|e| e.to_string())?),
+            Layout::Macos => None,
+        };
+        let (manifest, targets) = match &mut pack {
+            Some(pack) => (pack.manifest().map_err(|e| e.to_string())?, vec![Target::WindowsX86_64]),
+            None => (game_manifest(&app.join("Contents/Resources"))?, macos_app_targets(&app).map_err(|e| e.message)?),
+        };
+        let target = *targets.first().ok_or("The game runs on no computer we know.")?;
+        let core = GameCore::read(manifest, target)?;
         let builds = newest(&core, &targets)?;
-        let finished = opened.finished_core(&builds, &work, &core)?;
-        let installed = resources.join(&core.file);
-        if digest(&finished)? == digest(&installed)? {
-            return Ok(CoreUpdate::Current);
-        }
-        copy(&finished, &installed)?;
-        let artifact = core.core.artifact_for(targets[0]).ok_or("The game has an unknown core.")?;
+        let artifact = core.core.artifact_for(target).ok_or("The game has an unknown core.")?;
         let cache = crate::cores::release::cache(cache, &core.core.component, artifact);
-        let licence = resolve_cached(kit, Some(&cache), &Path::new("licenses").join(&core.core.license_file));
-        let shipped_licence = resources.join("Legal/Licenses").join(&core.core.license_file);
-        if licence.is_file() && shipped_licence.is_file() {
-            copy(&licence, &shipped_licence)?;
+        let licence_name = &core.core.license_file;
+        let licence = resolve_cached(kit, Some(&cache), &Path::new("licenses").join(licence_name));
+        if let Some(pack) = pack {
+            let [(Target::WindowsX86_64, source)] = builds.as_slice() else {
+                return Err("A Windows game has one core.".into());
+            };
+            let expected = match checked.get(source) {
+                Some(hash) => *hash,
+                None => {
+                    let image = check_windows_core(source).map_err(|e| e.message)?;
+                    let hash = Sha256::digest(image).into();
+                    checked.insert(source.clone(), hash);
+                    hash
+                }
+            };
+            if pack.core_digest()? == expected {
+                return Ok(CoreUpdate::Current);
+            }
+            let work = Work::beside(&app)?;
+            let program = work.path.join("game.exe");
+            pack.replace_core(source, expected, licence_name, &licence, &program)?;
+            work.replace(&program, &app)?;
+        } else {
+            // Compare the signed, relocated library. Raw downloads differ from the installed bytes.
+            let work = Work::beside(&app)?;
+            let finished = work.path.join(&core.file);
+            finish_macos_core(&builds, &finished, &app, core.system_name).map_err(|e| e.message)?;
+            if digest(&finished)? == digest(&app.join("Contents/Resources").join(&core.file))? {
+                return Ok(CoreUpdate::Current);
+            }
+            let staged = stage_mac_app(&app, &work)?;
+            let resources = staged.join("Contents/Resources");
+            copy(&finished, &resources.join(&core.file))?;
+            let shipped = resources.join("Legal/Licenses").join(licence_name);
+            if licence.is_file() && shipped.is_file() {
+                copy(&licence, &shipped)?;
+            }
+            let recipe = own_recipe(&resources, identity)?;
+            let request = rebuild_request(recipe, ExportTarget::Macos, &work, kit, None, None);
+            seal_macos_app(&staged, &request, identity).map_err(|error| error.message)?;
+            work.replace(&staged, &app)?;
         }
-        opened.close(&app, &work, identity, kit)?;
         Ok(CoreUpdate::Updated)
     }
 
@@ -315,8 +332,7 @@ impl Library {
         };
         let (app, _guard) = self.app_to_change(identity, "update")?;
         let work = Work::beside(&app)?;
-        let opened = Opened::open(self.layout, &app, &work)?;
-        let resources = opened.resources();
+        let resources = stage_resources(self.layout, &app, &work)?;
         let mut recipe = own_recipe(&resources, identity)?;
         let existing = match self.layout {
             Layout::Windows => crate::packaging::supporting::resolve(&resources, &app, &self.root, identity)?,

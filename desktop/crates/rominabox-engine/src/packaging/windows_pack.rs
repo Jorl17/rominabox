@@ -308,7 +308,6 @@ pub(super) fn pack_with_limit(
     limit: u64,
 ) -> Result<bool, ExportError> {
     let state = Encoding { cancelled, error: Default::default(), full: Default::default() };
-    let stage = ErrorStage::Sign;
     let head = fs::read(launcher).map_err(failed(launcher))?;
     let head_hash: [u8; 32] = Sha256::digest(&head).into();
     let mut output = Counting {
@@ -324,69 +323,98 @@ pub(super) fn pack_with_limit(
         if cancelled.load(Ordering::SeqCst) {
             return Err(ExportError::new(ErrorStage::Cancelled, "Export cancelled"));
         }
-        let size = fs::metadata(&path).map_err(failed(&path))?.len();
-        let offset = output.written;
-        let mut reading = Hashing {
-            inner: BufReader::new(File::open(&path).map_err(failed(&path))?),
-            hash: Sha256::new(),
-            read: 0,
-            state: &state,
-        };
-        let level = if compressed(&path) {
-            ruzstd::encoding::CompressionLevel::Uncompressed
-        } else {
-            ruzstd::encoding::CompressionLevel::Fastest
-        };
-        ruzstd::encoding::compress(&mut reading, &mut output, level);
-        super::check_cancelled(cancelled)?;
-        if let Some(error) = state.error.take() {
-            return Err(failed(&path)(error));
-        }
-        if state.full.get() {
+        let Some(entry) = encode(&mut output, relative, &path)? else {
             return Ok(false);
-        }
-        if reading.read != size {
-            return Err(ExportError::new(stage, format!("{} changed while it was packed", path.display())));
-        }
-        entries.push(Entry {
-            ends: ends_of(&path, size).map_err(failed(&path))?,
-            read_whole: is_program(&relative),
-            path: relative,
-            offset,
-            packed: output.written - offset,
-            size,
-            whole: reading.hash.finalize().into(),
-        });
+        };
+        entries.push(entry);
     }
-
-    // The pack's id is a hash of the name and content of every file.
-    let mut id = Sha256::new();
-    id.update(head_hash);
-    for entry in &entries {
-        id.update(entry.path.as_bytes());
-        id.update([0]);
-        id.update(entry.whole);
-    }
-    let id = format!("{:x}", id.finalize());
-    let runtime = format!("{runtime}-{}", &id[..PACK_ID_CHARS]);
     let program = launcher
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
 
+    finish_pack(&mut output, destination, runtime, &program, head_hash, [DIALOG_LOGO, DIALOG_FONT], &entries)
+}
+
+type Output<'a> = Counting<'a, BufWriter<File>>;
+
+fn encode(output: &mut Output<'_>, relative: String, path: &Path) -> Result<Option<Entry>, ExportError> {
+    let state = output.state;
+    let size = fs::metadata(path).map_err(failed(path))?.len();
+    let offset = output.written;
+    let mut reading = Hashing {
+        inner: BufReader::new(File::open(path).map_err(failed(path))?),
+        hash: Sha256::new(),
+        read: 0,
+        state,
+    };
+    let level = if compressed(path) {
+        ruzstd::encoding::CompressionLevel::Uncompressed
+    } else {
+        ruzstd::encoding::CompressionLevel::Fastest
+    };
+    ruzstd::encoding::compress(&mut reading, &mut *output, level);
+    super::check_cancelled(state.cancelled)?;
+    if let Some(error) = state.error.take() {
+        return Err(failed(path)(error));
+    }
+    if state.full.get() {
+        return Ok(None);
+    }
+    if reading.read != size {
+        return Err(ExportError::new(ErrorStage::Sign, format!("{} changed while it was packed", path.display())));
+    }
+    Ok(Some(Entry {
+        ends: ends_of(path, size).map_err(failed(path))?,
+        read_whole: is_program(&relative),
+        path: relative,
+        offset,
+        packed: output.written - offset,
+        size,
+        whole: reading.hash.finalize().into(),
+    }))
+}
+
+fn revision(head_hash: [u8; 32], entries: &[Entry]) -> String {
+    // The pack's id is a hash of the name and content of every file.
+    let mut id = Sha256::new();
+    id.update(head_hash);
+    for entry in entries {
+        id.update(entry.path.as_bytes());
+        id.update([0]);
+        id.update(entry.whole);
+    }
+    let id = format!("{:x}", id.finalize());
+    id[..PACK_ID_CHARS].to_string()
+}
+
+fn finish_pack(
+    output: &mut Output<'_>,
+    destination: &Path,
+    runtime: &str,
+    program: &str,
+    head_hash: [u8; 32],
+    artwork: [&[u8]; 2],
+    entries: &[Entry],
+) -> Result<bool, ExportError> {
+    let stage = ErrorStage::Sign;
+    let state = output.state;
+
+    let id = revision(head_hash, entries);
+    let runtime = format!("{runtime}-{id}");
     let mut index = Vec::new();
     index.extend_from_slice(INDEX_MAGIC);
-    for text in [&runtime, &program] {
+    for text in [runtime.as_str(), program] {
         index.extend_from_slice(&short(text, stage)?.to_le_bytes());
         index.extend_from_slice(text.as_bytes());
     }
     index.extend_from_slice(&head_hash);
-    for blob in [DIALOG_LOGO, DIALOG_FONT] {
+    for blob in artwork {
         index.extend_from_slice(&(blob.len() as u32).to_le_bytes());
         index.extend_from_slice(blob);
     }
     index.extend_from_slice(&(entries.len() as u32).to_le_bytes());
-    for entry in &entries {
+    for entry in entries {
         index.extend_from_slice(&short(&entry.path, stage)?.to_le_bytes());
         index.extend_from_slice(entry.path.as_bytes());
         for number in [entry.offset, entry.packed, entry.size] {
@@ -406,7 +434,7 @@ pub(super) fn pack_with_limit(
         return Err(failed(destination)(error));
     }
     let bytes = fs::metadata(destination).map_err(failed(destination))?.len();
-    Ok(!state.full.get() && bytes == output.written && bytes <= limit)
+    Ok(!state.full.get() && bytes == output.written && bytes <= output.limit)
 }
 
 /// Reads the index of a pack from its start.
@@ -433,27 +461,20 @@ impl<'a> Cursor<'a> {
     }
 }
 
-/// A game made into one program, unpacked into a folder as we laid it out
-/// before we packed it.
-pub(crate) struct Unpacked {
-    /// The launcher, at its name in the folder.
-    pub launcher: PathBuf,
-    /// The runtime folder without the pack's id, as `pack` takes it.
-    pub runtime: String,
-}
+mod core_update;
 
-
-struct PackedGame {
+pub(crate) struct PackedGame {
     file: File,
     runtime: String,
     program_name: String,
     head_hash: [u8; 32],
     head_size: u64,
-    entries: Vec<(String, [u64; 3], [u8; 32])>,
+    artwork: [Vec<u8>; 2],
+    entries: Vec<Entry>,
 }
 
 // Read the index once. Even a small runtime update can involve a multi-GB disc.
-fn open_pack(program: &Path) -> io::Result<PackedGame> {
+pub(crate) fn open_pack(program: &Path) -> io::Result<PackedGame> {
     let invalid = |what: &str| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {what}", program.display()));
     let mut file = File::open(program)?;
     let end = file.seek(SeekFrom::End(-24))?;
@@ -475,43 +496,50 @@ fn open_pack(program: &Path) -> io::Result<PackedGame> {
     if index.take(8).ok_or_else(|| invalid("index cut short"))? != INDEX_MAGIC {
         return Err(invalid("no index"));
     }
-    let mut parse = || -> Option<(String, String, [u8; 32], Vec<(String, [u64; 3], [u8; 32])>)> {
+    let mut parse = || {
         let runtime = index.text()?;
         let program_name = index.text()?;
         let head_hash: [u8; 32] = index.take(32)?.try_into().ok()?;
-        for _ in 0..2 {
+        let mut artwork = [Vec::new(), Vec::new()];
+        for blob in &mut artwork {
             let size = index.u32()? as usize;
-            index.take(size)?;
+            *blob = index.take(size)?.to_vec();
         }
         let mut entries = Vec::new();
         for _ in 0..index.u32()? {
             let path = index.text()?;
-            let numbers = [index.u64()?, index.u64()?, index.u64()?];
-            let whole: [u8; 32] = index.take(32)?.try_into().ok()?;
-            index.take(1 + 32)?;
-            entries.push((path, numbers, whole));
+            entries.push(Entry {
+                path,
+                offset: index.u64()?,
+                packed: index.u64()?,
+                size: index.u64()?,
+                whole: index.take(32)?.try_into().ok()?,
+                read_whole: index.take(1)?[0] != 0,
+                ends: index.take(32)?.try_into().ok()?,
+            });
         }
-        Some((runtime, program_name, head_hash, entries))
+        Some((runtime, program_name, head_hash, artwork, entries))
     };
-    let (runtime, program_name, head_hash, entries) = parse().ok_or_else(|| invalid("index cut short"))?;
+    let (runtime, program_name, head_hash, artwork, entries) = parse().ok_or_else(|| invalid("index cut short"))?;
     if !safe_path(&program_name) || program_name.contains('/') {
         return Err(invalid("invalid launcher name"));
     }
     let mut head_size = index_at;
-    for (name, [offset, packed, _], _) in &entries {
+    for Entry { path: name, offset, packed, .. } in &entries {
         if !safe_path(name) || !offset.checked_add(*packed).is_some_and(|end| end <= index_at) {
             return Err(invalid("a file outside the game"));
         }
         head_size = head_size.min(*offset);
     }
-    Ok(PackedGame { file, runtime, program_name, head_hash, head_size, entries })
+    Ok(PackedGame { file, runtime, program_name, head_hash, head_size, artwork, entries })
 }
 
 fn safe_path(name: &str) -> bool {
     !name.contains(['\\', ':']) && name.split('/').all(|part| !part.is_empty() && !part.ends_with(['.', ' ']))
 }
 
-fn decode(file: &mut File, [offset, packed, size]: [u64; 3], whole: [u8; 32], mut out: impl Write) -> io::Result<()> {
+fn decode(file: &mut File, entry: &Entry, mut out: impl Write) -> io::Result<()> {
+    let Entry { offset, packed, size, whole, .. } = *entry;
     file.seek(SeekFrom::Start(offset))?;
     #[cfg(test)]
     core_update_tests::DECODED.set(core_update_tests::DECODED.get() + size);
@@ -537,44 +565,47 @@ fn decode(file: &mut File, [offset, packed, size]: [u64; 3], whole: [u8; 32], mu
 pub(super) fn content_index(program: &Path) -> io::Result<Option<String>> {
     let mut pack = open_pack(program)?;
     let name = format!("{}/{}", crate::launch_contract::windows_part!(Resources), super::supporting::INDEX);
-    for (path, numbers, hash) in pack.entries {
-        if path == name {
-            if numbers[2] > 64 << 20 {
+    for entry in pack.entries {
+        if entry.path == name {
+            if entry.size > 64 << 20 {
                 return Err(io::Error::other("The game file list is too large."));
             }
             let mut text = Vec::new();
-            decode(&mut pack.file, numbers, hash, &mut text)?;
+            decode(&mut pack.file, &entry, &mut text)?;
             return String::from_utf8(text).map(Some).map_err(io::Error::other);
         }
     }
     Ok(None)
 }
 
+fn base_runtime(runtime: &str) -> io::Result<&str> {
+    runtime.rsplit_once('-')
+        .filter(|(_, id)| id.len() == PACK_ID_CHARS)
+        .map(|(base, _)| base)
+        .ok_or_else(|| io::Error::other("the runtime folder has no pack id"))
+}
+
 /// Unpack the launcher and its resources into a fresh staging directory.
-pub(crate) fn unpack(program: &Path, folder: &Path) -> io::Result<Unpacked> {
+pub(crate) fn unpack(program: &Path, folder: &Path) -> io::Result<()> {
     let invalid = |what: &str| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {what}", program.display()));
-    let PackedGame { mut file, runtime, program_name, head_hash, head_size, entries } = open_pack(program)?;
+    let PackedGame { mut file, runtime, program_name, head_hash, head_size, entries, .. } = open_pack(program)?;
     file.rewind()?;
     let mut head = Vec::new();
     (&mut file).take(head_size).read_to_end(&mut head)?;
     if <[u8; 32]>::from(Sha256::digest(&head)) != head_hash {
         return Err(invalid("the launcher does not match its hash"));
     }
-    let id_free = runtime
-        .rsplit_once('-')
-        .filter(|(_, id)| id.len() == PACK_ID_CHARS)
-        .map(|(base, _)| base.to_string())
-        .ok_or_else(|| invalid("the runtime folder has no pack id"))?;
+    base_runtime(&runtime)?;
     let launcher = folder.join(&program_name);
     fs::write(&launcher, head)?;
-    for (path, numbers, whole) in entries {
-        let destination = folder.join(&path);
+    for entry in entries {
+        let destination = folder.join(&entry.path);
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent)?;
         }
-        decode(&mut file, numbers, whole, BufWriter::new(File::create(destination)?))?;
+        decode(&mut file, &entry, BufWriter::new(File::create(destination)?))?;
     }
-    Ok(Unpacked { launcher, runtime: id_free })
+    Ok(())
 }
 
 /// The runtime folder in the index of `program`, a game made into one
@@ -641,7 +672,8 @@ mod tests {
             if limit >= size {
                 let dest = root.join(limit.to_string());
                 fs::create_dir(&dest).unwrap();
-                assert_eq!(unpack(&output, &dest).unwrap().runtime, "game");
+                unpack(&output, &dest).unwrap();
+                assert_eq!(base_runtime(&packed_runtime(&output).unwrap()).unwrap(), "game");
                 assert_eq!(fs::read(dest.join("Resources/game.json")).unwrap(), b"{}");
             }
         }
@@ -671,11 +703,12 @@ mod tests {
 
         let unpacked_into = root.join("unpacked");
         fs::create_dir_all(&unpacked_into).unwrap();
-        let unpacked = unpack(&program, &unpacked_into).unwrap();
+        unpack(&program, &unpacked_into).unwrap();
 
-        assert_eq!(unpacked.runtime, "ROM-in-a-Box/Runtimes/x");
-        assert_eq!(unpacked.launcher, unpacked_into.join("Game.exe"));
-        assert_eq!(fs::read(&unpacked.launcher).unwrap(), b"MZ the launcher");
+        let packed = open_pack(&program).unwrap();
+        assert_eq!(base_runtime(&packed.runtime).unwrap(), "ROM-in-a-Box/Runtimes/x");
+        assert_eq!(packed.program_name, "Game.exe");
+        assert_eq!(fs::read(unpacked_into.join("Game.exe")).unwrap(), b"MZ the launcher");
         for (path, bytes) in &files {
             assert_eq!(&fs::read(unpacked_into.join(path)).unwrap(), bytes, "{path}");
         }
