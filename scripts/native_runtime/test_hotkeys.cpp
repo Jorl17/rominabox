@@ -635,9 +635,14 @@ void the_games_inputs_are_not_the_hotkeys_of_play(void *menu)
    capture(menu, "next-slot", "pad:y");
    expect_status("THE GAME USES THAT FOR A", "a pad button the game reads, for NEXT SLOT");
    expect_row("next-slot", {"f7"}, "a pad button the game reads, for NEXT SLOT");
+   const uint16_t face = (1u << RETRO_DEVICE_ID_JOYPAD_A) | (1u << RETRO_DEVICE_ID_JOYPAD_B);
+   const uint16_t left = 1u << RETRO_DEVICE_ID_JOYPAD_Y;
+   check((rib_rmlui_resume_buttons() & face) == face, "both BACK and CONFIRM can resume the game");
    capture(menu, "confirm", "pad:y");
    expect_row("confirm", {"Enter", "Right button", "Left button"}, "a pad button the game reads, for CONFIRM");
+   check(rib_rmlui_resume_buttons() & left, "the new CONFIRM button waits for release on resume");
    click(menu, "hotkey-confirm-3");
+   check(!(rib_rmlui_resume_buttons() & left), "a removed CONFIRM button goes straight to the game");
 
    /* A key that a swap would give to MENU: when CONFIRM takes the only key of
     * MENU, MENU would get the keys of CONFIRM, and the game reads one of them. */

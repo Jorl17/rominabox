@@ -1,10 +1,7 @@
-"""Compile RetroArch's reading of a controller for the menu from the fork, and
-check what a held button is in the menu after a change to the game controls.
+"""Check controller bindings in the menu and after returning to the game.
 
-In test_menu_pad.c we call input_driver_collect_system_input, which we call
-from the runloop once a frame, with the sources that we compile for the
-keyboard test (test_menu_typing.py). We start nothing else of RetroArch, and
-the program exits by itself.
+The harness polls the fork's menu input and reads the controller through
+the core callback, without starting RetroArch or opening a window.
 """
 
 from __future__ import annotations

@@ -209,7 +209,7 @@ SCOPES = [
     ),
     Scope(
         "menupad",
-        "that in the menu a controller navigates by its profile: the d-pad's own Left is the menu's Left after the game's controls moved Left to another button, which is no button of the menu, while that button is the game's Left as it plays; RetroArch's own function that reads the menu's pad, handed a held button",
+        "that controller navigation follows the pad profile and the button that resumes play stays out of the game until released, including changed bindings, a second pad and pressure-sensitive buttons",
         "a physical controller, or the menu reacting to the press (the navigation scope); the joypad driver and the rest of RetroArch are stand-ins",
         [PYTHON, str(ROOT / "scripts/test_menu_pad.py")],
     ),
