@@ -23,6 +23,31 @@ int main(int argc, char **argv)
    if (!menu) return 1;
    click_and_frame(menu, "options");
    click_and_frame(menu, "video");
+   if (view.document.has_element("game-settings"))
+   {
+      check(!view.document.has_element("quality-panel"), "no presets for a core without a ladder");
+      auto *button = view.document.root()->GetElementById("game-settings");
+      auto *label = button->GetFirstChild();
+      check(label && label->GetBox().GetSize().x > 0 && label->GetBox().GetSize().y > 0,
+            "the Game settings label has a visible layout box");
+      host.editor_available = true;
+      click_and_frame(menu, "game-settings");
+      auto text = read_file(std::filesystem::u8path(request));
+      check(text.size() == 35 && inspect.has_class("body", "editing-settings"),
+            "Game settings opens the same editor");
+      if (text.size() == 35)
+      {
+         std::string answer = "session = \"" + text.substr(2, 32)
+               + "\"\ngenesis_plus_gx_region_detect = \"ntsc-u\"\n";
+         filestream_write_file(reply.c_str(), answer.c_str(), answer.size());
+         host.clock_us += 250000;
+         frame(menu);
+         check(host.options["genesis_plus_gx_region_detect"] == "ntsc-u"
+               && !inspect.has_class("body", "editing-settings"), "apply and return to Video");
+      }
+      rib_menu_destroy(menu);
+      return failures ? 1 : 0;
+   }
    check(inspect.text("quality-state") == "ORIGINAL", "video shows the current preset");
    click_and_frame(menu, "quality");
    click_and_frame(menu, "quality-4");
@@ -35,6 +60,11 @@ int main(int argc, char **argv)
    check(visible("quality-reset") && visible("quality-edit") && visible("quality-back"),
          "all quality actions fit in the game window");
    check(!visible("quality-next"), "all presets and Custom fit on one page");
+   click_and_frame(menu, "quality-edit");
+   host.clock_us += 31000000;
+   frame(menu);
+   check(!inspect.has_class("body", "editing-settings") && scale == "6",
+         "a failed start cannot leave the game blocked");
    for (std::string outcome : {"crash", "cancel", "closed", "apply"})
    {
       click_and_frame(menu, "quality-edit");

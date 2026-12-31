@@ -274,16 +274,17 @@ def quality() -> None:
             ROOT / "vendor/retroarch/libretro-common/file/config_file.c",
             ROOT / "vendor/retroarch/libretro-common/file/config_file_io.c")
     for design in json.loads((ROOT / "desktop/designs.json").read_text())["designs"]:
-        assets = BUILD / ("quality-" + design["id"])
-        assets.mkdir(parents=True, exist_ok=True)
-        ask("stage-controls", {
-            "system": "ps2", "source": str(ROOT / "desktop/assets/controllers"),
-            "design": str(DESIGNS / design["id"]), "destination": str(assets),
-            "palette": "blue", "shaders": {"bundled": ["scanlines"]},
-        }, stdout=subprocess.DEVNULL)
-        with scratch("quality-") as data:
-            if not ran_whole([str(program), str(assets), str(data)]):
-                raise SystemExit(f"Quality failed in {design['id']}")
+        for system in ("ps2", "megadrive"):
+            assets = BUILD / ("quality-" + system + "-" + design["id"])
+            assets.mkdir(parents=True, exist_ok=True)
+            ask("stage-controls", {
+                "system": system, "source": str(ROOT / "desktop/assets/controllers"),
+                "design": str(DESIGNS / design["id"]), "destination": str(assets),
+                "palette": "blue", "shaders": {"bundled": ["scanlines"]},
+            }, stdout=subprocess.DEVNULL)
+            with scratch("quality-") as data:
+                if not ran_whole([str(program), str(assets), str(data)]):
+                    raise SystemExit(f"Quality failed on {system} in {design['id']}")
 
 
 def orchestrate() -> None:
