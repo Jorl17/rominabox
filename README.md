@@ -14,6 +14,8 @@ ROM-in-a-Box is an app that bundles a ROM with a custom version of RetroArch int
 - Double-click the app to play. Press Esc for a menu with save slots, controls, shaders and settings.
 - RetroAchievements, with the possibility of sharing one sign-in across every ROM-in-a-Box game.
 - Any RetroArch-compatible shader, and controller remapping on a picture of each console's pad.
+- Higher resolutions, HD texture packs and custom patches on supported consoles.
+- PlayStation 2 games, with the option to import settings from PCSX2.
 - ROM hacks in IPS, UPS, BPS, xdelta and PPF, applied when you export.
 - Every game has its own settings and saves, and runs in a sandbox.
 
