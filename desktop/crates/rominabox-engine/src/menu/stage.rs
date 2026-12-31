@@ -635,6 +635,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn explicitly_requested_quality_still_needs_presets() {
+        let mut game = request("native");
+        game.system = "megadrive".into();
+        game.menu_entries = entries(&["video", "quality"]);
+        let menu = compose(game);
+        let document = menu.text("menu.rml").unwrap();
+        assert!(document.contains("GAME SETTINGS"));
+        assert!(!document.contains("quality-panel"));
+    }
+
     fn entries(ids: &[&str]) -> Option<Vec<String>> {
         Some(ids.iter().map(|id| id.to_string()).collect())
     }
