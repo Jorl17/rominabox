@@ -244,3 +244,81 @@ fn engine_update_reuses_external_content_without_reading_the_cartridge() {
     assert!(files(&after).values().any(|b| b == b"input_device = \"new engine\"\n"));
     assert_eq!(fs::read(&rom).unwrap(), b"RIBtest");
 }
+
+/// One cached Windows core serves both layouts. Unpack each result independently
+/// and compare the files, including the game recipe and the external index.
+#[test]
+fn core_updates_share_a_source_across_both_windows_layouts() {
+    use rominabox_engine::cores::{Response, Transport, Version};
+    use rominabox_engine::game_library::{CoreUpdate, CoreUpdates};
+    use rominabox_engine::packaging::{export_game, ContentLayout};
+    use rominabox_engine::target::Target;
+    use std::cell::Cell;
+
+    struct Offline(Cell<usize>);
+    impl Transport for Offline {
+        fn head(&self, _: &str) -> Result<Version, ()> {
+            self.0.set(self.0.get() + 1);
+            Err(())
+        }
+
+        fn get(&self, _: &str) -> Result<Response, ()> {
+            panic!("the core and licence are both cached")
+        }
+    }
+
+    let root = workspace();
+    let kit = windows_kit(&root);
+    let library = Library::at(root.join("local"), Layout::Windows);
+    let mirror = Offline(Cell::new(0));
+    let caches = root.join("cache");
+    let cache = caches.join(Target::host().unwrap().key());
+    let windows = caches.join(Target::WindowsX86_64.key());
+    let dll = "cores/genesis_plus_gx_libretro.dll";
+    let notice = "licenses/genesis_plus_gx.txt";
+    let mut newer = fs::read(kit.join(dll)).unwrap();
+    newer.extend_from_slice(b"new test version");
+    fs::create_dir_all(windows.join("cores")).unwrap();
+    fs::create_dir_all(windows.join("licenses")).unwrap();
+    fs::write(windows.join(dll), &newer).unwrap();
+    fs::write(windows.join(notice), b"updated licence").unwrap();
+
+    let mut batch = CoreUpdates::new(&kit, &cache);
+    let mut checks = 0;
+    for (n, folder) in [false, true].into_iter().enumerate() {
+        let mut request = export_request_from(&root, kit.clone());
+        request.game.target = ExportTarget::Windows;
+        request.game.title = format!("Example {n}");
+        let identity = format!("{:024x}", n + 1);
+        request.identity = Some(identity.clone());
+        if folder {
+            request.game.windows_content.layout = ContentLayout::Folder;
+        }
+        let made = export_game(&request, &AtomicBool::new(false), |_| {}).unwrap();
+        assert_eq!(made.supporting_folder.is_some(), folder);
+        let external = made.supporting_folder.map(|path| request.output_dir.join(path));
+        let data = external.as_deref().map(files);
+        install(&library, &made.app_path, &identity, "rings");
+        let before = root.join(format!("old-{n}"));
+        let after = root.join(format!("new-{n}"));
+        let old_runtime = unpack(&made.app_path, &before);
+        assert_eq!(batch.update(&library, &identity, &mirror), Ok(CoreUpdate::Updated));
+        assert_ne!(unpack(&made.app_path, &after), old_runtime);
+        let mut expected = files(&before);
+        expected.insert("Resources/game-core.dll".into(), newer.clone());
+        expected.insert("Resources/Legal/Licenses/genesis_plus_gx.txt".into(), b"updated licence".to_vec());
+        let actual = files(&after);
+        let differences: Vec<_> = expected.keys().chain(actual.keys())
+            .filter(|path| expected.get(*path) != actual.get(*path))
+            .map(|path| (path, expected.get(path).map(Vec::len), actual.get(path).map(Vec::len))).collect();
+        assert!(differences.is_empty(), "unexpected files after update: {differences:?}");
+        assert_eq!(batch.update(&library, &identity, &mirror), Ok(CoreUpdate::Current));
+        if n == 0 {
+            checks = mirror.0.get();
+            assert!(checks > 0);
+        }
+        assert_eq!(mirror.0.get(), checks);
+        assert_eq!(external.as_deref().map(files), data);
+        assert_eq!(fs::read(library.data_dir(&identity).join("saves/sonic.srm")).unwrap(), b"rings");
+    }
+}
