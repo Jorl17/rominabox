@@ -45,7 +45,7 @@ body[data-screen=shaders] #version { display: none; }
  * and a slow fade would not match it. It does not respond to clicks, and we
  * do not show it over the menu, because the footer of the menu already
  * contains ESC CONTINUE. */
-.notice { position: absolute; left: 24dp; bottom: 16dp; width: 276dp; height: 44dp; z-index: 90; pointer-events: none; opacity: 0; line-height: 38dp; text-align: center; font-family: Silkscreen; font-size: 17dp; color: #ffffff; background-color: #061a48; border: 3dp #fff13d; transition: opacity bottom 0.25s cubic-out; }
+.notice { position: absolute; left: 24dp; bottom: 16dp; width: auto; padding: 0 20dp; white-space: nowrap; height: 44dp; z-index: 90; pointer-events: none; opacity: 0; line-height: 38dp; text-align: center; font-family: Silkscreen; font-size: 17dp; color: #ffffff; background-color: #061a48; border: 3dp #fff13d; transition: opacity bottom 0.25s cubic-out; }
 body.overlay .notice.showing { opacity: 1; bottom: 40dp; }
 body.overlay .notice.leaving { opacity: 0; bottom: 16dp; transition: opacity bottom 0.5s cubic-in; }
 #heading { position: absolute; top: 16dp; left: 0; width: 100%; text-align: center; font-size: 36dp; color: #fff13d; }
@@ -242,7 +242,10 @@ body.overlay .notice.leaving { opacity: 0; bottom: 16dp; transition: opacity bot
 #brightness-up, #contrast-up { left: 668dp; }
 #brightness-control .slider, #contrast-control .slider { position: absolute; left: 256dp; top: 14dp; width: 400dp; height: 36dp; }
 #brightness-control .slider-readout, #contrast-control .slider-readout { position: absolute; left: 468dp; top: -14dp; width: 96dp; height: 64dp; line-height: 64dp; font-size: 18dp; color: #ffffff; }
-.video-shaders { position: absolute; left: 56dp; top: 268dp; }
+.video-quality .setting-state { margin-left: 18dp; color: #b4e6ff; }
+.video-quality { position: absolute; left: 56dp; top: 414dp; }
+.video-fullscreen { position: absolute; left: 56dp; top: 268dp; }
+.video-shaders { position: absolute; left: 56dp; top: 342dp; }
 #video-back, #data-back { position: absolute; left: 56dp; top: 480dp; width: 160dp; height: 42dp; line-height: 38dp; font-family: Silkscreen; font-size: 18dp; border-width: 2dp; text-align: center; }
 
 /* The slider is a shared part. We draw hover, keyboard focus and a held
@@ -395,7 +398,11 @@ body.overlay .notice.leaving { opacity: 0; bottom: 16dp; transition: opacity bot
  * colour. */
 body.overlay.paused-in-background { background-color: #00000073; }
 #background-pause { display: none; position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 95; }
-body.paused-in-background #background-pause { display: flex; justify-content: center; align-items: center; }
+#editing-title { display: none; font-size: 22dp; color: #ffffff; }
+body.editing-settings #background-pause-title { display: none; }
+body.editing-settings #editing-title { display: block; }
+body.editing-settings #background-pause { background-color: #00000073; }
+body.editing-settings #background-pause, body.paused-in-background #background-pause { display: flex; justify-content: center; align-items: center; }
 #background-pause-card { display: flex; align-items: center; padding: 18dp; background-color: #061a48; border: 3dp #fff13d; }
 #background-pause-logo { width: 100dp; height: 100dp; padding: 10dp; background-color: #1049c3; border-top: 2dp #041738; border-left: 2dp #041738; border-right: 2dp #75b2e4; border-bottom: 2dp #75b2e4; }
 #background-pause-words { margin-left: 20dp; }
@@ -479,6 +486,13 @@ body.overlay #unlock-row[data-notice=slot] { display: block; }
 .data-dialog-actions { margin-top: 40dp; }
 .data-dialog-actions button { display: inline-block; box-sizing: border-box; height: 48dp; padding: 0 18dp; margin-right: 20dp; border-width: 2dp; font-family: Silkscreen; font-size: 16dp; line-height: 44dp; text-align: center; }
 .data-dialog-actions button.disabled { opacity: 0.4; }
+#quality-panel .list-actions .quality-edit { left: auto; right: 0; width: 210dp; }
+#quality-panel .list-actions .quality-reset { left: auto; right: 226dp; width: 248dp; }
+#quality-panel .list-row { height: 56dp; }
+#quality-panel .list-row-title { left: 18dp; }
+#quality-panel .list-row-detail { left: 18dp; top: 29dp; }
+#quality-panel .list-row-state { line-height: 56dp; height: 56dp; }
+#game-settings-status { position: absolute; top: 490dp; left: 248dp; width: 660dp; font-size: 13dp; color: #b4e6ff; }
 
 .account-screen .account-summary { height: 44dp; line-height: 32dp; font-size: 15dp; color: #fff13d; }
 .account-state { float: right; padding-right: 8dp; }

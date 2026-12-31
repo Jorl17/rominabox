@@ -227,6 +227,7 @@ fn is_snapshot_file(name: &str) -> bool {
             | "design.cfg"
             | "controls-defaults.cfg"
             | "shaders.cfg"
+            | "quality.cfg"
             | "hotkeys-defaults.cfg"
     ) || (name.starts_with("scene-") && name.ends_with(".rml"))
 }
