@@ -180,6 +180,11 @@ def check_builder_merge() -> None:
         for name in ("bin/rominabox-cli", "preview/rml-preview", "authoring-tools/chdman"):
             (resources / name).parent.mkdir(parents=True)
             shutil.copy2(programs / "Builder", resources / name)
+        if processor == "x86_64":
+            # Rust's Intel CLI targets 10.12 and uses LC_VERSION_MIN_MACOSX.
+            subprocess.run(["clang", "-arch", processor, "-mmacosx-version-min=10.12",
+                            "-x", "c", "-", "-o", resources / "bin/rominabox-cli"],
+                           input=b"int main(void) { return 0; }", check=True)
         tools = resources / "authoring-tools"
         (tools / build_chdman.NOTICE).write_text(
             f"{heading}\n\nsrc/{processor}.h (BSD-3-Clause)  Author\n{common}\n\nCOPYING\n\nLicence\n",
@@ -195,7 +200,6 @@ def check_builder_merge() -> None:
         merged = build_builder.merge_universal(arm, intel, root / "Universal.app")
         folder = Path("Contents/Resources/authoring-tools")
         program = merged / folder / "chdman"
-        mac_release.check(merged, ["arm64", "x86_64"])
         for app, processors in ((arm, ["arm64"]), (intel, ["x86_64"]), (merged, ["arm64", "x86_64"])):
             mac_release.check(app, processors)
             info = app / "Contents/Info.plist"
