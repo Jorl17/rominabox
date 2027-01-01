@@ -5,7 +5,8 @@ arm64, Intel and universal builders.
     uv run python scripts/mac_release.py pack <app> <name> <key> <version> <folder>
 
 `check` refuses a builder whose program, command line, converter or menu
-preview renderer has code for other processors than <processor>... `pack` writes
+preview renderer has code for other processors than <processor>... or
+requires a newer macOS than the player. `pack` writes
 ROM-in-a-Box-<version>-<name>.zip into <folder>. When NOTARIZE is "yes", we
 first notarize the app with the App Store Connect key in NOTARY_KEY,
 NOTARY_KEY_ID and NOTARY_ISSUER, staple the ticket, and also write the update
@@ -17,6 +18,7 @@ is not notarized.
 from __future__ import annotations
 
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -25,17 +27,38 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_chdman  # noqa: E402
 from build_builder import processors_of  # noqa: E402
+from native_build import deployment_target  # noqa: E402
 import update_manifest  # noqa: E402
+
+
+def check_minimum(path: Path, processor: str, minimum: str, target: str) -> None:
+    """Compare deployment versions numerically, accepting an omitted patch number."""
+    def version(value: str) -> tuple[int, ...]:
+        parts = tuple(map(int, value.split(".")))
+        return parts + (0,) * (3 - len(parts))
+
+    if not minimum or version(minimum) > version(target):
+        raise SystemExit(f"{path} ({processor}): minimum macOS {minimum or 'unknown'}, expected {target} or earlier")
 
 
 def check(app: Path, processors: list[str]) -> None:
     resources = app / "Contents/Resources"
     target = "macos-universal" if len(processors) > 1 else f"macos-{processors[0]}"
+    minimum = deployment_target(target)
+    info = app / "Contents/Info.plist"
+    check_minimum(info, "bundle", plistlib.loads(info.read_bytes()).get("LSMinimumSystemVersion", ""), minimum)
     programs = [*sorted((app / "Contents/MacOS").iterdir()), resources / "bin/rominabox-cli",
                 resources / "preview/rml-preview", build_chdman.bundled(resources, target)]
     for program in programs:
-        if processors_of(program) != sorted(processors):
-            raise SystemExit(f"{program} holds {processors_of(program)}, not {sorted(processors)}")
+        actual = processors_of(program)
+        if actual != sorted(processors):
+            raise SystemExit(f"{program} holds {actual}, not {sorted(processors)}")
+        for processor in actual:
+            # The SDK version may be much newer than the deployment target.
+            build = subprocess.check_output(["xcrun", "vtool", "-arch", processor, "-show-build", program],
+                                            text=True)
+            version = next((line.split()[1] for line in build.splitlines() if line.strip().startswith("minos ")), "")
+            check_minimum(program, processor, version, minimum)
 
 
 def notarize(app: Path) -> None:
