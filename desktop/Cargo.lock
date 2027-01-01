@@ -3523,7 +3523,7 @@ dependencies = [
 
 [[package]]
 name = "rominabox-desktop"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -3555,7 +3555,7 @@ dependencies = [
 
 [[package]]
 name = "rominabox-engine"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "astc2dds",
  "bcdec_rs",
