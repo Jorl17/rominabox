@@ -41,6 +41,19 @@ def check_minimum(path: Path, processor: str, minimum: str, target: str) -> None
         raise SystemExit(f"{path} ({processor}): minimum macOS {minimum or 'unknown'}, expected {target} or earlier")
 
 
+def macos_minimum(program: Path, processor: str) -> str:
+    """Read the deployment target, excluding SDK and linker version fields."""
+    build = subprocess.check_output(["xcrun", "vtool", "-arch", processor, "-show-build", program],
+                                    text=True)
+    if "LC_VERSION_MIN_MACOSX" in build:
+        field = "version"
+    elif "LC_BUILD_VERSION" in build and "platform MACOS" in build:
+        field = "minos"
+    else:
+        return ""
+    return next((line.split()[1] for line in build.splitlines() if line.strip().startswith(field + " ")), "")
+
+
 def check(app: Path, processors: list[str]) -> None:
     resources = app / "Contents/Resources"
     target = "macos-universal" if len(processors) > 1 else f"macos-{processors[0]}"
@@ -54,11 +67,7 @@ def check(app: Path, processors: list[str]) -> None:
         if actual != sorted(processors):
             raise SystemExit(f"{program} holds {actual}, not {sorted(processors)}")
         for processor in actual:
-            # The SDK version may be much newer than the deployment target.
-            build = subprocess.check_output(["xcrun", "vtool", "-arch", processor, "-show-build", program],
-                                            text=True)
-            version = next((line.split()[1] for line in build.splitlines() if line.strip().startswith("minos ")), "")
-            check_minimum(program, processor, version, minimum)
+            check_minimum(program, processor, macos_minimum(program, processor), minimum)
 
 
 def notarize(app: Path) -> None:
