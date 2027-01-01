@@ -171,9 +171,10 @@ def check_builder_merge() -> None:
         programs.mkdir(parents=True)
         (contents / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleIdentifier": "com.example.builder", "CFBundleExecutable": "Builder",
-            "CFBundlePackageType": "APPL",
+            "CFBundlePackageType": "APPL", "LSMinimumSystemVersion": "11.0",
         }))
-        subprocess.run(["clang", "-arch", processor, "-x", "c", "-", "-o", programs / "Builder"],
+        subprocess.run(["clang", "-arch", processor, "-mmacosx-version-min=11.0",
+                        "-x", "c", "-", "-o", programs / "Builder"],
                        input=b"int main(void) { return 0; }", check=True)
         resources = contents / "Resources"
         for name in ("bin/rominabox-cli", "preview/rml-preview", "authoring-tools/chdman"):
@@ -195,6 +196,34 @@ def check_builder_merge() -> None:
         folder = Path("Contents/Resources/authoring-tools")
         program = merged / folder / "chdman"
         mac_release.check(merged, ["arm64", "x86_64"])
+        for app, processors in ((arm, ["arm64"]), (intel, ["x86_64"]), (merged, ["arm64", "x86_64"])):
+            mac_release.check(app, processors)
+            info = app / "Contents/Info.plist"
+            original = info.read_bytes()
+            info.write_bytes(plistlib.dumps({**plistlib.loads(original), "LSMinimumSystemVersion": "26.0"}))
+            try:
+                mac_release.check(app, processors)
+            except SystemExit as error:
+                assert "Info.plist" in str(error) and "26.0" in str(error), error
+            else:
+                raise AssertionError("accepted a builder declaring macOS 26")
+            info.write_bytes(original)
+
+        # A correct plist can still hide a newer deployment target in one slice.
+        bad = root / "newer"
+        subprocess.run(["clang", "-arch", "x86_64", "-mmacosx-version-min=13.0",
+                        "-x", "c", "-", "-o", bad], input=b"int main(void) {return 0;}", check=True)
+        mixed = root / "Mixed.app"
+        shutil.copytree(merged, mixed)
+        executable = mixed / "Contents/MacOS/Builder"
+        subprocess.run(["lipo", "-create", arm / "Contents/MacOS/Builder", bad, "-output", executable],
+                       check=True)
+        try:
+            mac_release.check(mixed, ["arm64", "x86_64"])
+        except SystemExit as error:
+            assert "x86_64" in str(error) and "13.0" in str(error), error
+        else:
+            raise AssertionError("accepted an Intel slice requiring macOS 13")
         subprocess.run(["codesign", "--verify", "--strict", program], check=True)
         notice = (merged / folder / build_chdman.NOTICE).read_text(encoding="utf-8")
         assert "src/arm64.h" in notice and "src/x86_64.h" in notice
